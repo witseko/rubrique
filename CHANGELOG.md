@@ -8,13 +8,15 @@ Until 1.0, a minor version (0.x.0) may change behavior or settings.
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-11-29
+
 ### Added
 
 - **Hide the explorer.** A button at the right of the Files header (or of
   the Files | Tabs switch) folds the explorer to a thin strip, so the page
   gets the width; the button on the strip brings it back, and the Files
-  menu under it stays at hand. View > Explorer
-  does the same, and the choice is remembered between runs.
+  menu under it stays at hand. View > Explorer does the same, and the
+  choice is remembered between runs.
 
 ## [1.13.0] - 2026-11-28
 
