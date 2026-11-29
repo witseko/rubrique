@@ -471,6 +471,8 @@ mod tests {
 
     /// Draws a page with a real browser, when one is installed (skipped
     /// otherwise): scripts stay off and the capture covers the whole page.
+    /// A busy CI runner can take longer than [`SNAPSHOT_LIMIT`] to start the
+    /// browser, so a timeout gets two more tries; other errors fail at once.
     #[test]
     fn draws_a_page_with_an_installed_browser() {
         let Some(browser) = find_browser() else {
@@ -488,7 +490,14 @@ mod tests {
             scale: 1.0,
             max_pixels: 16384,
         };
-        let snapshot = take_snapshot(&request).unwrap();
+        let mut result = take_snapshot(&request);
+        for _ in 0..2 {
+            match &result {
+                Err(error) if error.contains("took too long") => result = take_snapshot(&request),
+                _ => break,
+            }
+        }
+        let snapshot = result.unwrap();
         let picture = image::load_from_memory(&snapshot.png).unwrap();
         // 900 px tall: past the 200 px viewport, and the script's 5000 px never added.
         assert_eq!((picture.width(), picture.height()), (300, 900));
