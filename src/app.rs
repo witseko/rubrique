@@ -72,11 +72,12 @@ use crate::explorer::reorder::move_item;
 use crate::explorer::selection::FileSelection;
 use crate::explorer::tree::{FsNode, is_markdown_path};
 use crate::explorer::view::{
-    ExplorerAction, ExplorerEdits, InlineRename, NewEntry, Revealed, SessionEdit, TreeContext, show_explorer,
+    ExplorerAction, ExplorerEdits, InlineRename, NewEntry, Revealed, SessionEdit, TreeContext, files_menu,
+    show_explorer,
 };
 use crate::format::{Language, format};
 use crate::icons::icon_text_button;
-use crate::icons::{Icon, icon_button};
+use crate::icons::{Icon, icon_button, small_icon_button};
 use crate::install::view::InstallAction;
 use crate::markdown::blocks::{SourceBlock, parse_blocks, parse_source_blocks};
 use crate::markdown::html::{file_url, html_page, is_html_path, with_base};
@@ -110,6 +111,10 @@ use privacy::AfterPassword;
 /// How long a status message ("Copied ...") stays visible.
 const STATUS_MESSAGE_SECONDS: f64 = 4.0;
 const EXPLORER_DEFAULT_WIDTH: f32 = 260.0;
+/// Width of the strip left of the page while the explorer is hidden.
+const EXPLORER_STRIP_WIDTH: f32 = 36.0;
+/// Width and height of the buttons on that strip.
+const STRIP_BUTTON_SIZE: f32 = 28.0;
 /// Width of the settings panel.
 /// Starting height of the AI output panel.
 const AI_OUTPUT_HEIGHT: f32 = 230.0;
@@ -1989,6 +1994,7 @@ impl RubriqueApp {
                 }
             }
             ExplorerAction::Copy(text) => self.copy_to_clipboard(ctx, text),
+            ExplorerAction::HideExplorer => self.settings.layout.explorer_hidden = true,
             ExplorerAction::Refresh => {
                 self.roots.iter_mut().for_each(FsNode::refresh);
                 self.note_marks.clear();
@@ -2054,6 +2060,31 @@ impl RubriqueApp {
         // bottom of the explorer stay, so Settings can still be found.
         let menu_hidden = cfg!(not(target_os = "macos")) && !self.settings.accessibility.show_menu_bar;
         let update_card = self.update_card_wanted();
+        if self.settings.layout.explorer_hidden {
+            self.explorer_strip(ui, menu_hidden);
+        } else {
+            self.explorer_side(ui, menu_hidden, update_card);
+        }
+        self.right_panel(ui);
+        if self.ask.job.is_some() && self.merging.is_none() {
+            egui::Panel::bottom("ai-output")
+                .resizable(true)
+                .default_size(AI_OUTPUT_HEIGHT)
+                .frame(egui::Frame::side_top_panel(&style).inner_margin(0))
+                .show(ui, |ui| self.ai_output_panel(ui));
+        }
+        if self.helm.panel.is_some() && self.merging.is_none() {
+            egui::Panel::bottom("helm-output")
+                .resizable(true)
+                .default_size(AI_OUTPUT_HEIGHT)
+                .frame(egui::Frame::side_top_panel(&style).inner_margin(0))
+                .show(ui, |ui| self.helm_panel(ui));
+        }
+    }
+
+    /// The explorer on the left, with the update card and the Settings gear
+    /// (where the menu bar is hidden) at its bottom.
+    fn explorer_side(&mut self, ui: &mut Ui, menu_hidden: bool, update_card: bool) {
         egui::Panel::left("explorer").resizable(true).default_size(EXPLORER_DEFAULT_WIDTH).show(ui, |ui| {
             if menu_hidden || update_card {
                 egui::Panel::bottom("explorer-footer").show_separator_line(false).show(ui, |ui| {
@@ -2076,21 +2107,41 @@ impl RubriqueApp {
             }
             self.explorer_panel(ui);
         });
-        self.right_panel(ui);
-        if self.ask.job.is_some() && self.merging.is_none() {
-            egui::Panel::bottom("ai-output")
-                .resizable(true)
-                .default_size(AI_OUTPUT_HEIGHT)
-                .frame(egui::Frame::side_top_panel(&style).inner_margin(0))
-                .show(ui, |ui| self.ai_output_panel(ui));
-        }
-        if self.helm.panel.is_some() && self.merging.is_none() {
-            egui::Panel::bottom("helm-output")
-                .resizable(true)
-                .default_size(AI_OUTPUT_HEIGHT)
-                .frame(egui::Frame::side_top_panel(&style).inner_margin(0))
-                .show(ui, |ui| self.helm_panel(ui));
-        }
+    }
+
+    /// The thin strip left of the page while the explorer is hidden, with
+    /// the button that shows it again, the Files menu under it, and the Settings gear at its bottom
+    /// where the menu bar is hidden.
+    fn explorer_strip(&mut self, ui: &mut Ui, menu_hidden: bool) {
+        // No side margins, so the buttons sit in the middle of the strip.
+        let frame = egui::Frame::side_top_panel(&ui.ctx().global_style()).inner_margin(egui::Margin::symmetric(0, 6));
+        let strip = egui::Panel::left("explorer-strip").resizable(false).exact_size(EXPLORER_STRIP_WIDTH).frame(frame);
+        strip.show(ui, |ui| {
+            if menu_hidden {
+                egui::Panel::bottom("explorer-strip-footer").show_separator_line(false).show(ui, |ui| {
+                    ui.vertical_centered(|ui| {
+                        let gear = icon_button(ui, Icon::Gear, "Settings", "Settings (Ctrl+,)", self.settings_open);
+                        if gear.clicked() {
+                            self.toggle_settings();
+                        }
+                    });
+                    ui.add_space(2.0);
+                });
+            }
+            ui.vertical_centered(|ui| {
+                let tip = "Show the explorer";
+                if small_icon_button(ui, Icon::Explorer, STRIP_BUTTON_SIZE, "Show explorer", tip).clicked() {
+                    self.settings.layout.explorer_hidden = false;
+                }
+                let mut action = None;
+                let remote_enabled = self.settings.remote.enabled;
+                let filter = &mut self.settings.explorer_filter;
+                files_menu(ui, &mut self.roots, remote_enabled, STRIP_BUTTON_SIZE, filter, &mut action);
+                if let Some(action) = action {
+                    self.apply_explorer_action(ui.ctx(), action, None);
+                }
+            });
+        });
     }
 
     /// The bar above the page, when any tab is open: the tab strip, or the

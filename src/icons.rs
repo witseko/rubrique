@@ -56,6 +56,8 @@ pub enum Icon {
     Plus,
     /// Show or hide the right panel: a window whose right column is the accent.
     SidePanel,
+    /// Show or hide the explorer: a window whose left column is the accent.
+    Explorer,
     /// An encrypted file: a padlock whose keyhole is the accent.
     Lock,
     /// Add an audio file as a memo: a waveform with the plus badge.
@@ -220,7 +222,8 @@ fn paint(painter: &Painter, icon: Icon, center: Pos2, colors: Colors) {
         Icon::FolderPlus => paint_folder_plus(painter, center, line, accent, behind),
         Icon::ServerPlus => paint_server_plus(painter, center, colors),
         Icon::Plus => plus(painter, center, 5.0, line),
-        Icon::SidePanel => paint_side_panel(painter, center, line, detail),
+        Icon::SidePanel => paint_side_panel(painter, center, line, detail, 1.0),
+        Icon::Explorer => paint_side_panel(painter, center, line, detail, -1.0),
         Icon::NewScratch => paint_new_scratch(painter, center, line, detail),
         Icon::Lock => paint_lock(painter, center, 1.0, color, accent),
         Icon::AudioPlus => paint_audio_plus(painter, center, line, accent, behind),
@@ -612,9 +615,10 @@ fn paint_browser(painter: &Painter, center: Pos2, line: Stroke, detail: Stroke) 
     stroke_path(painter, &[at(6.5, -6.5), at(0.5, -0.5)], false, detail);
 }
 
-/// A window split in two; the lines in the right column are the accent.
-fn paint_side_panel(painter: &Painter, center: Pos2, line: Stroke, detail: Stroke) {
-    let at = |x: f32, y: f32| center + vec2(x, y);
+/// A window split in two; the lines in the narrow column are the accent.
+/// `side` is 1.0 for the column on the right, -1.0 for the left.
+fn paint_side_panel(painter: &Painter, center: Pos2, line: Stroke, detail: Stroke, side: f32) {
+    let at = |x: f32, y: f32| center + vec2(x * side, y);
     let window = [at(-6.5, -5.5), at(6.5, -5.5), at(6.5, 5.5), at(-6.5, 5.5)];
     stroke_path(painter, &round_corners(&window, CORNER, true), true, line);
     stroke_path(painter, &[at(1.5, -5.5), at(1.5, 5.5)], false, line);

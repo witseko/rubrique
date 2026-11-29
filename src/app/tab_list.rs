@@ -10,7 +10,7 @@ use super::RubriqueApp;
 use super::side_panel::{ViewChoice, view_switch};
 use super::tab_groups::ChipClick;
 use super::tabs::{TabAction, TabView, close_or_dirty_mark, tab_click_action};
-use crate::explorer::view::{InlineRename, rename_field};
+use crate::explorer::view::{HEADER_BUTTON_SIZE, InlineRename, hide_explorer_button, rename_field};
 use crate::icons::{Icon, LOCK_MARK_SIZE, paint_lock_mark};
 use crate::settings::layout::ExplorerView;
 use crate::theme::style::page_fill;
@@ -31,8 +31,8 @@ const LOCK_GAP: f32 = 6.0;
 const SWITCH_MARGIN: f32 = 6.0;
 
 impl RubriqueApp {
-    /// The Files | Tabs switch at the top of the explorer. The Tabs half
-    /// shows how many tabs are open.
+    /// The Files | Tabs switch at the top of the explorer, with the button
+    /// that hides the explorer. The Tabs half shows how many tabs are open.
     pub(super) fn explorer_view_switch(&mut self, ui: &mut Ui) {
         let choices = [
             ViewChoice { view: ExplorerView::Files, icon: Icon::Files, name: "Files", count: 0 },
@@ -40,9 +40,16 @@ impl RubriqueApp {
         ];
         ui.add_space(SWITCH_MARGIN);
         ui.horizontal(|ui| {
-            if let Some(view) = view_switch(ui, &choices, self.settings.layout.explorer_view, 0.0) {
+            // Room for the hide button, so the switch never runs under it.
+            let reserved = HEADER_BUTTON_SIZE + ui.spacing().item_spacing.x;
+            if let Some(view) = view_switch(ui, &choices, self.settings.layout.explorer_view, reserved) {
                 self.settings.layout.explorer_view = view;
             }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if hide_explorer_button(ui).clicked() {
+                    self.settings.layout.explorer_hidden = true;
+                }
+            });
         });
         ui.add_space(SWITCH_MARGIN);
     }
