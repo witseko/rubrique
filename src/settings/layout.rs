@@ -1,5 +1,5 @@
 //! Which panels and sections are open: the right panel (Structure or
-//! Notes), the Files and Terminals sections of the explorer, and where the
+//! Notes), the explorer and its Files and Terminals sections, and where the
 //! tabs are.
 
 /// What the right panel shows when it is open.
@@ -145,6 +145,8 @@ pub struct LayoutSettings {
     pub explorer_view: ExplorerView,
     /// Read or Edit, for the Markdown preview of every file.
     pub preview_mode: PreviewMode,
+    /// The explorer is folded to a thin strip, so the page gets the width.
+    pub explorer_hidden: bool,
     /// How the explorer sections were folded before a double click gave one
     /// of them the height, to put back on the next one. Not saved.
     pub before_focus: Option<SectionFolds>,
@@ -210,6 +212,7 @@ impl LayoutSettings {
             "tab_position" => self.tab_position = TabPosition::parse(value),
             "explorer_view" => self.explorer_view = ExplorerView::parse(value),
             "preview" => self.preview_mode = PreviewMode::parse(value),
+            "explorer_hidden" => self.explorer_hidden = value == "true",
             _ => return false,
         }
         true
@@ -219,7 +222,7 @@ impl LayoutSettings {
     pub fn to_lines(self) -> String {
         format!(
             "side_panel_open={}\nside_view={}\nfiles_collapsed={}\nterminals_collapsed={}\nopenrig_collapsed={}\n\
-             tab_position={}\nexplorer_view={}\npreview={}\n",
+             tab_position={}\nexplorer_view={}\npreview={}\nexplorer_hidden={}\n",
             self.side_panel_open,
             self.side_view.id(),
             self.files_collapsed,
@@ -227,7 +230,8 @@ impl LayoutSettings {
             self.openrig_collapsed,
             self.tab_position.id(),
             self.explorer_view.id(),
-            self.preview_mode.id()
+            self.preview_mode.id(),
+            self.explorer_hidden
         )
     }
 }
@@ -271,6 +275,7 @@ mod tests {
             tab_position: TabPosition::Explorer,
             explorer_view: ExplorerView::Tabs,
             preview_mode: PreviewMode::Edit,
+            explorer_hidden: true,
             before_focus: None,
         };
         let mut parsed = LayoutSettings::default();

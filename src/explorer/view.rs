@@ -14,7 +14,7 @@ use super::terminals::{show_docked_terminals, show_terminal_file, show_terminals
 use crate::icons::{Icon, LOCK_MARK_SIZE, paint_icon, paint_lock_mark, small_icon_button, small_toggle_button};
 use crate::scratch::is_scratch;
 use crate::settings::explorer_filter::ExplorerFilter;
-use crate::settings::layout::LayoutSettings;
+use crate::settings::layout::{LayoutSettings, TabPosition};
 use crate::terminal::agent_sessions::SessionHistory;
 use crate::terminal::groups::TerminalGroup;
 use crate::terminal::is_terminal_path;
@@ -40,6 +40,8 @@ pub enum ExplorerAction {
     Copy(String),
     /// Re-read the folders from disk.
     Refresh,
+    /// Fold the explorer to a thin strip.
+    HideExplorer,
     /// Take this root folder out of the explorer.
     RemoveRoot(PathBuf),
     /// Ask the system for a folder to add as a root.
@@ -320,7 +322,9 @@ pub fn show_explorer(
     if files_open {
         show_docked_terminals(ui, context, layout, edits.session, &mut action);
     }
-    if files_header(ui, roots, context, files_open, filter, &mut action) {
+    // With the tabs in the explorer, the Files | Tabs switch above has the hide button.
+    let hide_button = layout.tab_position == TabPosition::Top;
+    if files_header(ui, roots, context, files_open, hide_button, filter, &mut action) {
         layout.files_collapsed = files_open;
     }
     if !files_open {
@@ -362,13 +366,15 @@ pub fn show_explorer(
     action.or_else(|| files.keyboard_delete(ui).map(ExplorerAction::Delete))
 }
 
-/// The "FILES" header with the folder buttons, the Markdown filter and the
-/// collapse / expand all button. Returns true when the title was clicked.
+/// The "FILES" header with the folder buttons, the Markdown filter, the
+/// collapse / expand all button and, when `hide_button`, the button that
+/// hides the explorer. Returns true when the title was clicked.
 fn files_header(
     ui: &mut Ui,
     roots: &mut [FsNode],
     context: &TreeContext,
     expanded: bool,
+    hide_button: bool,
     filter: &mut ExplorerFilter,
     action: &mut Option<ExplorerAction>,
 ) -> bool {
@@ -378,11 +384,14 @@ fn files_header(
         expanded,
         |_| {},
         |ui, room| {
+            // Right to left: the last button added sits furthest left.
+            if hide_button && hide_explorer_button(ui).clicked() {
+                *action = Some(ExplorerAction::HideExplorer);
+            }
             if room == ButtonRoom::Menu {
-                files_menu(ui, roots, context, filter, action);
+                files_menu(ui, roots, context.remote_enabled, HEADER_BUTTON_SIZE, filter, action);
                 return;
             }
-            // Right to left: the last button added sits furthest left.
             if small_icon_button(ui, Icon::Refresh, HEADER_BUTTON_SIZE, "Refresh", "Re-read all folders from disk")
                 .clicked()
             {
@@ -432,13 +441,20 @@ fn files_header(
     .title
 }
 
+/// The button that folds the explorer to a thin strip.
+pub fn hide_explorer_button(ui: &mut Ui) -> egui::Response {
+    small_icon_button(ui, Icon::Explorer, HEADER_BUTTON_SIZE, "Hide explorer", "Hide the explorer")
+}
+
 /// The one button the Files header shows when its row of buttons does not
 /// fit: a menu with the same commands by name. It looks pressed while a
-/// filter hides files, as the funnel does in the row.
-fn files_menu(
+/// filter hides files, as the funnel does in the row. The strip of a hidden
+/// explorer shows it too. `size` is the button's width and height.
+pub fn files_menu(
     ui: &mut Ui,
     roots: &mut [FsNode],
-    context: &TreeContext,
+    remote_enabled: bool,
+    size: f32,
     filter: &mut ExplorerFilter,
     action: &mut Option<ExplorerAction>,
 ) {
@@ -450,7 +466,7 @@ fn files_menu(
     };
     // The click is read from the response below, to open the menu; the
     // flipped flag is not used.
-    let button = small_toggle_button(ui, Icon::Menu, HEADER_BUTTON_SIZE, "Files menu", tip, &mut filtered);
+    let button = small_toggle_button(ui, Icon::Menu, size, "Files menu", tip, &mut filtered);
     egui::Popup::menu(&button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         fold_all_item(ui, roots);
         let mut folders = vec![
@@ -459,7 +475,7 @@ fn files_menu(
             ("Open path... (Cmd+O)", ExplorerAction::OpenPath),
             ("Clone repository...", ExplorerAction::CloneRepository),
         ];
-        if context.remote_enabled {
+        if remote_enabled {
             folders.push(("Add remote folder (SSH)...", ExplorerAction::AddRemoteFolder));
         }
         menu_commands(ui, folders, action);
@@ -937,7 +953,7 @@ const ROOT_BAR_WIDTH: f32 = 3.0;
 /// How far the bar stops short of the row's top and bottom.
 const ROOT_BAR_INSET: f32 = 4.0;
 /// Size of the buttons in a section header.
-pub(super) const HEADER_BUTTON_SIZE: f32 = 22.0;
+pub const HEADER_BUTTON_SIZE: f32 = 22.0;
 /// Width of the note marker's icon box, in points.
 pub(super) const NOTE_MARK_SIZE: f32 = 14.0;
 /// Room after an encrypted file's name for its padlock (wide enough for
