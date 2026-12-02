@@ -8,6 +8,8 @@ Until 1.0, a minor version (0.x.0) may change behavior or settings.
 
 ## [Unreleased]
 
+## [1.15.0] - 2026-12-02
+
 ### Added
 
 - **Close all tabs.** Right-click a tab (in the strip or the Tabs list)
