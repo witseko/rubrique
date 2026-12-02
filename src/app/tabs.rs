@@ -60,6 +60,8 @@ pub(super) enum TabAction {
     CloseOthers(usize),
     CloseToTheRight(usize),
     CloseAll,
+    /// Close every tab in the same folder group as this one.
+    CloseGroup(usize),
     CopyPath(usize),
     /// Edit the file's name right in its tab.
     Rename(usize),
@@ -273,7 +275,7 @@ impl RubriqueApp {
 
     /// Close the tabs in `indexes` that have no unsaved changes; say how
     /// many were kept open because they do.
-    fn close_clean_tabs(&mut self, indexes: Vec<usize>) {
+    pub(super) fn close_clean_tabs(&mut self, indexes: Vec<usize>) {
         let mut kept = 0;
         for index in indexes.into_iter().rev() {
             if self.tab(index).is_dirty() {
@@ -439,6 +441,7 @@ impl RubriqueApp {
         self.paint_insertion_marker(ui, strip, &tab_spans, &group_spans, (&action, &chip_click));
         match chip_click {
             Some(ChipClick::Toggle(group)) => self.toggle_group(group),
+            Some(ChipClick::Close(group)) => self.close_group(group),
             Some(ChipClick::Dragging(_)) | None => {}
             Some(ChipClick::Drop { group, x }) => {
                 // Dropped on a folder's group: take its place.
@@ -522,6 +525,7 @@ impl RubriqueApp {
                 self.close_clean_tabs((index + 1..self.tabs.len()).collect());
             }
             TabAction::CloseAll => self.close_clean_tabs((0..self.tabs.len()).collect()),
+            TabAction::CloseGroup(index) => self.close_group(self.group_of(self.tab(index))),
             TabAction::Rename(index) => {
                 if let Some(path) = self.tab(index).path() {
                     self.tab_rename = Some(InlineRename::new(path.to_path_buf()));
@@ -850,6 +854,10 @@ fn tab_menu(response: &egui::Response, tab: &TabView, index: usize, count: usize
         if ui.button("Close all").clicked() {
             *action = Some(TabAction::CloseAll);
         }
+        // Only grouped tabs have a group color.
+        if tab.group_color.is_some() && ui.button("Close group").clicked() {
+            *action = Some(TabAction::CloseGroup(index));
+        }
         ui.separator();
         if tab.terminal.is_some() && ui.button("Exit terminal").clicked() {
             *action = Some(TabAction::ExitTerminal(index));
@@ -1052,5 +1060,26 @@ mod close_tests {
 
         assert_eq!(app.tabs.len(), 1);
         assert!(app.tab(0).is_dirty());
+    }
+
+    #[test]
+    fn close_group_closes_only_that_folders_tabs() {
+        let temp = TempFolder::new();
+        let folders = vec![temp.make_folder("first"), temp.make_folder("second")];
+        let ctx = egui::Context::default();
+        let mut app = RubriqueApp::new(&ctx, Settings::default(), folders, None);
+        app.tabs.clear();
+        app.active_tab = 0;
+        app.open_file = OpenFile::Nothing;
+        app.drafts = super::super::drafts::DraftState::in_folder(temp.path().join("drafts"));
+        for name in ["first/a.md", "second/b.md", "first/c.md"] {
+            app.open_in_tab(temp.write(name, "text\n"));
+        }
+        let first = (0..app.tabs.len()).find(|&index| app.group_of(app.tab(index)) == Some(0)).unwrap();
+
+        app.apply_tab_action(&ctx, TabAction::CloseGroup(first));
+
+        assert_eq!(app.tabs.len(), 1);
+        assert_eq!(app.group_of(app.tab(0)), Some(1));
     }
 }

@@ -13,6 +13,9 @@ Until 1.0, a minor version (0.x.0) may change behavior or settings.
 - **Close all tabs.** Right-click a tab (in the strip or the Tabs list)
   and pick Close all to close every tab; tabs with unsaved changes stay
   open.
+- **Close a tab group.** With several folders in the explorer, right-click
+  a group's chip, or one of its tabs, and pick Close group to close all the
+  tabs of that folder.
 - **Open in Browser from the explorer.** Right-click a Markdown, HTML or
   reStructuredText file in the Files tree and pick Open in Browser to see
   the page in the default web browser, without opening it in a tab first.

@@ -39,6 +39,8 @@ const HOVER_TINT: f32 = 1.6;
 pub(super) enum ChipClick {
     /// Fold or unfold the group.
     Toggle(Option<usize>),
+    /// Close every tab in the group.
+    Close(Option<usize>),
     /// The chip of group `group` is being dragged.
     Dragging(usize),
     /// The chip was dragged and dropped with the pointer at screen `x`.
@@ -140,6 +142,11 @@ impl RubriqueApp {
         let tip = if group.is_some() { format!("{tip}. Drag to move the group") } else { tip.to_string() };
         let response = response.on_hover_text(tip);
         let mut click = response.clicked().then_some(ChipClick::Toggle(group));
+        response.context_menu(|ui| {
+            if ui.button("Close group").clicked() {
+                click = Some(ChipClick::Close(group));
+            }
+        });
         // Drag a chip to put its group elsewhere; "Other" always stays last.
         if let Some(group) = group
             && response.dragged()
@@ -165,6 +172,12 @@ impl RubriqueApp {
         self.roots.insert(to, root);
         self.remember_roots();
         self.sort_tabs_into_groups();
+    }
+
+    /// Close every tab in `group`; tabs with unsaved changes stay open.
+    pub(super) fn close_group(&mut self, group: Option<usize>) {
+        let indexes = (0..self.tabs.len()).filter(|&index| self.group_of(self.tab(index)) == group).collect();
+        self.close_clean_tabs(indexes);
     }
 
     /// Fold or unfold a group's tabs.

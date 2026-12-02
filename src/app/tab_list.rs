@@ -64,7 +64,7 @@ impl RubriqueApp {
             return;
         }
         let mut action = None;
-        let mut fold = None;
+        let mut chip_click = None;
         egui::ScrollArea::vertical().id_salt("tab-list").auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             let grouped = self.tabs_grouped();
@@ -74,10 +74,12 @@ impl RubriqueApp {
                 let folded = grouped && self.group_folded(group);
                 if grouped && current_group != Some(group) {
                     current_group = Some(group);
-                    // Only a click counts here: the groups are reordered by
+                    // Only clicks count here: the groups are reordered by
                     // dragging chips in the tab strip or folders in Files.
-                    if let Some(ChipClick::Toggle(group)) = self.group_chip(ui, group, folded) {
-                        fold = Some(group);
+                    if let Some(click @ (ChipClick::Toggle(_) | ChipClick::Close(_))) =
+                        self.group_chip(ui, group, folded)
+                    {
+                        chip_click = Some(click);
                     }
                 }
                 if folded && index != self.active_tab {
@@ -89,8 +91,10 @@ impl RubriqueApp {
                 }
             }
         });
-        if let Some(group) = fold {
-            self.toggle_group(group);
+        match chip_click {
+            Some(ChipClick::Toggle(group)) => self.toggle_group(group),
+            Some(ChipClick::Close(group)) => self.close_group(group),
+            _ => {}
         }
         if let Some(action) = action {
             self.apply_tab_action(ui.ctx(), action);
