@@ -1544,24 +1544,48 @@ impl RubriqueApp {
         let OpenFile::Text { document, .. } = &self.open_file else {
             return;
         };
-        let path = document.path.clone();
+        let (path, text) = (document.path.clone(), document.text.clone());
+        self.show_page_in_browser(ctx, &path, &text);
+    }
+
+    /// Show a Markdown, HTML or reStructuredText file from the explorer in
+    /// the system browser. The open tab's text wins over the file on disk,
+    /// so unsaved changes show too.
+    fn open_file_in_browser(&mut self, ctx: &Context, path: &Path) {
+        if self.open_file.path() == Some(path) {
+            self.open_in_browser(ctx);
+            return;
+        }
+        if crate::crypto::file_is_encrypted(path) {
+            self.show_status("Encrypted scratches do not open in the browser".to_string());
+            return;
+        }
+        match std::fs::read_to_string(path) {
+            Ok(text) => self.show_page_in_browser(ctx, path, &text),
+            Err(error) => self.show_status(format!("Cannot read {}: {error}", name_text(path))),
+        }
+    }
+
+    /// Turn `text` (the contents of `path`) into a page and open it in the
+    /// system browser, from a temporary copy.
+    fn show_page_in_browser(&mut self, ctx: &Context, path: &Path, text: &str) {
         let folder = path.parent().map(|folder| format!("{}/", file_url(folder))).unwrap_or_default();
-        let page = if is_markdown_path(&path) {
+        let page = if is_markdown_path(path) {
             let palette = self.current_palette(ctx);
-            html_page(&name_text(&path), &parse_blocks(&document.text), &palette, Some(&folder))
-        } else if is_html_path(&path) {
-            with_base(&document.text, &folder)
-        } else if is_rst_path(&path) {
+            html_page(&name_text(path), &parse_blocks(text), &palette, Some(&folder))
+        } else if is_html_path(path) {
+            with_base(text, &folder)
+        } else if is_rst_path(path) {
             let palette = self.current_palette(ctx);
-            html_page(&name_text(&path), &parse_rst(&document.text), &palette, Some(&folder))
+            html_page(&name_text(path), &parse_rst(text), &palette, Some(&folder))
         } else {
             self.show_status("Open in browser works for Markdown, HTML and reStructuredText files".to_string());
             return;
         };
-        match write_browser_copy(&path, &page) {
+        match write_browser_copy(path, &page) {
             Ok(copy) => {
                 ctx.open_url(egui::OpenUrl::new_tab(file_url(&copy)));
-                self.show_status(format!("Opened {} in the browser", name_text(&path)));
+                self.show_status(format!("Opened {} in the browser", name_text(path)));
             }
             Err(error) => self.show_status(format!("Cannot write the browser copy: {error}")),
         }
@@ -1993,6 +2017,7 @@ impl RubriqueApp {
                     self.show_status(error);
                 }
             }
+            ExplorerAction::OpenInBrowser(path) => self.open_file_in_browser(ctx, &path),
             ExplorerAction::Copy(text) => self.copy_to_clipboard(ctx, text),
             ExplorerAction::HideExplorer => self.settings.layout.explorer_hidden = true,
             ExplorerAction::Refresh => {

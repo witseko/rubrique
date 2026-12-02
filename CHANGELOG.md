@@ -8,6 +8,21 @@ Until 1.0, a minor version (0.x.0) may change behavior or settings.
 
 ## [Unreleased]
 
+### Added
+
+- **Close all tabs.** Right-click a tab (in the strip or the Tabs list)
+  and pick Close all to close every tab; tabs with unsaved changes stay
+  open.
+- **Open in Browser from the explorer.** Right-click a Markdown, HTML or
+  reStructuredText file in the Files tree and pick Open in Browser to see
+  the page in the default web browser, without opening it in a tab first.
+
+### Fixed
+
+- **Last file in a long tree.** The Files tree leaves room under its last
+  row, so the sideways scroll bar no longer covers it when you scroll to
+  the bottom.
+
 ## [1.14.0] - 2026-11-29
 
 ### Added

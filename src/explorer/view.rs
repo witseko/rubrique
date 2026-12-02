@@ -12,6 +12,8 @@ use super::section::{ButtonRoom, paint_fold_arrow, section_header};
 use super::selection::{FileRows, FileSelection};
 use super::terminals::{show_docked_terminals, show_terminal_file, show_terminals_section};
 use crate::icons::{Icon, LOCK_MARK_SIZE, paint_icon, paint_lock_mark, small_icon_button, small_toggle_button};
+use crate::markdown::html::is_html_path;
+use crate::rst::is_rst_path;
 use crate::scratch::is_scratch;
 use crate::settings::explorer_filter::ExplorerFilter;
 use crate::settings::layout::{LayoutSettings, TabPosition};
@@ -36,6 +38,8 @@ pub enum ExplorerAction {
     OpenFile(PathBuf),
     /// Open a local folder in the system file manager.
     OpenInFileManager(PathBuf),
+    /// Show a Markdown, HTML or reStructuredText file in the system browser.
+    OpenInBrowser(PathBuf),
     /// Put this text on the clipboard.
     Copy(String),
     /// Re-read the folders from disk.
@@ -356,6 +360,9 @@ pub fn show_explorer(
         if let Some((from, to)) = drag.finish(ui) {
             action = Some(ExplorerAction::MoveRoot { from, to });
         }
+        // Room below the last row, so the sideways scroll bar does not sit
+        // over it when the tree is scrolled to the bottom.
+        ui.add_space(TREE_BOTTOM_SPACE);
         files.update(ui);
     });
     if let Some(ExplorerAction::Delete(paths) | ExplorerAction::MoveFiles(paths)) = &mut action
@@ -954,6 +961,8 @@ const ROOT_BAR_WIDTH: f32 = 3.0;
 const ROOT_BAR_INSET: f32 = 4.0;
 /// Size of the buttons in a section header.
 pub const HEADER_BUTTON_SIZE: f32 = 22.0;
+/// Empty space under the last row of the file tree, in points.
+const TREE_BOTTOM_SPACE: f32 = 32.0;
 /// Width of the note marker's icon box, in points.
 pub(super) const NOTE_MARK_SIZE: f32 = 14.0;
 /// Room after an encrypted file's name for its padlock (wide enough for
@@ -1064,6 +1073,7 @@ pub(super) fn file_menu(
                 }
                 ui.separator();
             }
+            open_in_browser_item(ui, path, action);
             copy_items(ui, path, context, action);
             ui.separator();
             if encryption_item(ui, path, context, action) {
@@ -1145,6 +1155,19 @@ fn folder_menu(
         ui.separator();
         rename_delete_items(ui, path, true, "Delete…", action);
     });
+}
+
+/// Offer to show a Markdown, HTML or reStructuredText file in the system
+/// browser; nothing for other files.
+fn open_in_browser_item(ui: &mut Ui, path: &Path, action: &mut Option<ExplorerAction>) {
+    if !(is_markdown_path(path) || is_html_path(path) || is_rst_path(path)) {
+        return;
+    }
+    let item = ui.button("Open in Browser").on_hover_text("Show the page in the default web browser");
+    if item.clicked() {
+        *action = Some(ExplorerAction::OpenInBrowser(path.to_path_buf()));
+        ui.close();
+    }
 }
 
 /// Offer to open a local folder in the system file manager.
