@@ -68,7 +68,7 @@ regex = "1.13.1"
 # Inflates ZIP entries for Office and OpenDocument previews (already built for
 # PNG). ZIP, XML, spreadsheets, CSV and RTF are our own code; PDF pages are
 # drawn by the system (Core Graphics on macOS, poppler-utils on Linux).
-miniz_oxide = "0.8"
+miniz_oxide = "0.9"
 # The OpenRig team editor saves a rig spec (YAML) by editing it in place,
 # so comments, key order and the fields the form does not show stay as written.
 yaml-edit = { version = "0.3.6", default-features = false }
