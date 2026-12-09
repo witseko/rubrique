@@ -8,6 +8,12 @@ Until 1.0, a minor version (0.x.0) may change behavior or settings.
 
 ## [Unreleased]
 
+### Added
+
+- **Print active file.** Go to Settings → Files to print the current text
+  in your browser, including unsaved edits. Markdown, HTML and
+  reStructuredText use the built-in preview formatting.
+
 ## [1.15.1] - 2026-12-06
 
 ### Fixed

@@ -27,6 +27,7 @@ mod native_menu;
 mod new_entry;
 mod open_path;
 mod openrig;
+mod printing;
 mod privacy;
 mod remote;
 mod scratch_paths;
@@ -93,7 +94,8 @@ use crate::settings::accessibility::{
 };
 use crate::settings::layout::{ExplorerView, PreviewMode, TabPosition};
 use crate::settings::view::{
-    AiInfo, AppearanceInfo, ScratchInfo, SettingsAction, SettingsGroup, TerminalsInfo, VoiceInfo, show_settings,
+    AiInfo, AppearanceInfo, FilesInfo, ScratchInfo, SettingsAction, SettingsGroup, TerminalsInfo, VoiceInfo,
+    show_settings,
 };
 use crate::settings::{Settings, default_agents_folder, default_scratch_folder, default_skills_folder, themes_folder};
 use crate::terminal::agent_sessions::SessionHistory;
@@ -466,6 +468,8 @@ pub struct RubriqueApp {
     install: install::InstallState,
     /// The HTML preview drawn by a Chromium browser.
     html_snapshots: html_snapshot::HtmlSnapshots,
+    /// Temporary pages handed off to the browser for printing.
+    print_folder: Option<printing::PrintFolder>,
     /// Unsaved edits kept between runs.
     drafts: drafts::DraftState,
     /// Scratch key for this session, PIN lock screen and their dialogs.
@@ -584,6 +588,7 @@ impl RubriqueApp {
             voice: voice::VoiceState::default(),
             install: install::InstallState::default(),
             html_snapshots: html_snapshot::HtmlSnapshots::default(),
+            print_folder: None,
             drafts: drafts::DraftState::default(),
             privacy,
             remote: remote::RemoteState::default(),
@@ -1384,6 +1389,7 @@ impl RubriqueApp {
 
     /// The settings window's content. Theme picks apply at once.
     fn settings_panel(&mut self, ui: &mut Ui) {
+        let can_print = self.can_print_document();
         let folder = themes_folder();
         let scratch_folder = self.settings.scratch_folder_or_default();
         let install = self.install_status();
@@ -1432,14 +1438,12 @@ impl RubriqueApp {
             },
             highlight,
             &mut self.settings.accessibility,
-            scratch,
-            &mut self.settings.note_marks,
+            FilesInfo { scratch, note_marks: &mut self.settings.note_marks, html_preview, can_print },
             privacy,
             ai,
             voice,
             terminals,
             openrig,
-            html_preview,
             self.update.settings_info(&mut self.settings.updates),
         );
         // Rules edited in the Highlights group color plain text at once;
@@ -1505,6 +1509,7 @@ impl RubriqueApp {
             SettingsAction::CheckRemoteRig(host) => self.openrig.check_remote_rig(ctx, host),
             SettingsAction::OpenRigToggled => self.write_settings(),
             SettingsAction::CheckHtmlBrowser => self.check_html_browser(),
+            SettingsAction::PrintDocument => self.print_document(ctx),
             SettingsAction::Copy(text) => self.install_action(ctx, InstallAction::Copy(text)),
             SettingsAction::Install(action) => self.install_action(ctx, action),
             SettingsAction::CheckForUpdates => self.start_update_check(ctx),
