@@ -10,6 +10,9 @@ Until 1.0, a minor version (0.x.0) may change behavior or settings.
 
 ### Added
 
+- **Print active file.** Go to Settings → Files to print the current text
+  in your browser, including unsaved edits. Markdown, HTML and
+  reStructuredText use the built-in preview formatting.
 - **Copy a file from the explorer.** Right-click a local file in the Files
   tree and choose Copy File, then paste it into a folder in your file manager.
 

@@ -98,6 +98,8 @@ pub enum SettingsAction {
     OpenRigToggled,
     /// The Chromium HTML preview was turned on or off, or asked to look again.
     CheckHtmlBrowser,
+    /// Open the active file in the browser's print preview.
+    PrintDocument,
     /// Put this text on the clipboard.
     Copy(String),
     /// A click in an install prompt.
@@ -210,6 +212,16 @@ pub struct ScratchInfo<'a> {
     pub is_default: bool,
     /// Remote folders over SSH.
     pub remote: &'a mut crate::remote::RemoteSettings,
+}
+
+/// What the Files group can show and change.
+#[derive(Debug)]
+pub struct FilesInfo<'a> {
+    pub scratch: ScratchInfo<'a>,
+    pub note_marks: &'a mut bool,
+    pub html_preview: HtmlPreviewInfo<'a>,
+    /// The active text file can be sent to the browser's print preview.
+    pub can_print: bool,
 }
 
 const TITLE_SIZE: f32 = 16.0;
@@ -341,14 +353,12 @@ pub fn show_settings(
     appearance: AppearanceInfo,
     highlight: HighlightInfo,
     accessibility: &mut AccessibilitySettings,
-    scratch: ScratchInfo,
-    note_marks: &mut bool,
+    files: FilesInfo,
     privacy: PrivacyInfo,
     ai: AiInfo,
     voice: VoiceInfo,
     terminals: TerminalsInfo,
     openrig: OpenRigInfo,
-    html_preview: HtmlPreviewInfo,
     updates: UpdateInfo,
 ) -> Option<SettingsAction> {
     let mut action = None;
@@ -392,7 +402,7 @@ pub fn show_settings(
                     SettingsGroup::Appearance => appearance_section(ui, appearance),
                     SettingsGroup::Highlights => highlights_section(ui, highlight),
                     SettingsGroup::Accessibility => accessibility_section(ui, accessibility),
-                    SettingsGroup::Files => files_section(ui, scratch, note_marks, html_preview),
+                    SettingsGroup::Files => files_section(ui, files),
                     SettingsGroup::Privacy => privacy_section(ui, privacy),
                     SettingsGroup::Ai => ai_section(ui, ai),
                     SettingsGroup::Skills => {
@@ -551,14 +561,20 @@ fn accessibility_section(ui: &mut Ui, settings: &mut AccessibilitySettings) -> O
     changed.then_some(SettingsAction::AccessibilityChanged)
 }
 
-/// Files: where scratch files go, and the explorer's note marker.
-fn files_section(
-    ui: &mut Ui,
-    scratch: ScratchInfo,
-    note_marks: &mut bool,
-    html_preview: HtmlPreviewInfo,
-) -> Option<SettingsAction> {
+/// Files: printing, the explorer, HTML preview, scratches and remote folders.
+fn files_section(ui: &mut Ui, files: FilesInfo<'_>) -> Option<SettingsAction> {
+    let FilesInfo { scratch, note_marks, html_preview, can_print } = files;
     let mut action = None;
+    if ui
+        .add_enabled(can_print, egui::Button::new("Print active file…"))
+        .on_hover_text("Open the browser’s print dialog with the current text")
+        .on_disabled_hover_text("Open a text file or an unencrypted scratch to print")
+        .clicked()
+    {
+        action = Some(SettingsAction::PrintDocument);
+    }
+    ui.add_space(6.0);
+    ui.separator();
     ui.label(RichText::new("Explorer").strong());
     ui.checkbox(note_marks, "Mark files that have notes")
         .on_hover_text("A small speech bubble before the name of a Markdown file with notes");
