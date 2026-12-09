@@ -488,7 +488,7 @@ pub(super) fn show_terminal_file(
     paint_terminal_icon(ui, &response);
     paint_status_dot(ui, &response, &file.name, row.map(|row| &row.status));
     file_click(&response, &file.path, files, action);
-    file_menu(&response, &file.path, context, Some((&session, row.is_some())), files, action);
+    file_menu(&response, file, context, Some((&session, row.is_some())), files, action);
 }
 
 /// The name, room for the status dot, then the status and opening time in
