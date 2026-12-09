@@ -8,6 +8,8 @@ Until 1.0, a minor version (0.x.0) may change behavior or settings.
 
 ## [Unreleased]
 
+## [1.16.0] - 2026-12-09
+
 ### Added
 
 - **Print active file.** Go to Settings → Files to print the current text
