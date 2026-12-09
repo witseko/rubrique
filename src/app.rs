@@ -10,6 +10,7 @@ mod agent_history;
 mod ask;
 mod changes_panel;
 mod clone_repo;
+mod copy_file;
 mod delegate;
 mod delete;
 mod drafts;
@@ -366,6 +367,8 @@ pub struct RubriqueApp {
     /// Message for the status bar and the egui time (seconds) it was first
     /// shown; `NaN` until the next frame fills it in.
     status_message: Option<(String, f64)>,
+    /// The clipboard used for file references.
+    file_clipboard: copy_file::FileClipboard,
     /// Cursor and count stats from the last editor frame.
     stats: Option<TextStats>,
     /// Last title sent to the window, to avoid resending it every frame.
@@ -537,6 +540,7 @@ impl RubriqueApp {
             #[cfg(target_os = "macos")]
             native_menu: native_menu::NativeMenuState::NotYet,
             status_message: None,
+            file_clipboard: copy_file::FileClipboard::default(),
             stats: None,
             window_title: String::new(),
             themes,
@@ -2019,6 +2023,7 @@ impl RubriqueApp {
             }
             ExplorerAction::OpenInBrowser(path) => self.open_file_in_browser(ctx, &path),
             ExplorerAction::Copy(text) => self.copy_to_clipboard(ctx, text),
+            ExplorerAction::CopyFile(path) => self.copy_file(&path),
             ExplorerAction::HideExplorer => self.settings.layout.explorer_hidden = true,
             ExplorerAction::Refresh => {
                 self.roots.iter_mut().for_each(FsNode::refresh);

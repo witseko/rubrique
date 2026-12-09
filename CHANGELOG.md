@@ -8,6 +8,11 @@ Until 1.0, a minor version (0.x.0) may change behavior or settings.
 
 ## [Unreleased]
 
+### Added
+
+- **Copy a file from the explorer.** Right-click a local file in the Files
+  tree and choose Copy File, then paste it into a folder in your file manager.
+
 ## [1.15.1] - 2026-12-06
 
 ### Fixed
