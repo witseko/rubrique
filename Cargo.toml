@@ -30,7 +30,7 @@ include = [
 # GUI toolkit. Default features trimmed to the OpenGL
 # backend (lighter than wgpu), clipboard, link opening, the Linux backends,
 # and system fonts for characters the bundled fonts lack (✔, emoji, CJK).
-eframe = { version = "0.37.0", default-features = false, features = [
+eframe = { version = "0.38.0", default-features = false, features = [
     "glow",
     "clipboard",
     "links",
