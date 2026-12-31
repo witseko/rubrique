@@ -102,8 +102,10 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           cargo publish --dry-run --locked
+          # A publish dry run can discard its archive after verification.
+          cargo package --locked --no-verify --target-dir "$RUNNER_TEMP/packaged"
           version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
-          tar -xOf "target/package/rubrique-$version.crate" "rubrique-$version/Cargo.lock" > "$RUNNER_TEMP/package.lock"
+          tar -xOf "$RUNNER_TEMP/packaged/package/rubrique-$version.crate" "rubrique-$version/Cargo.lock" > "$RUNNER_TEMP/package.lock"
           if grep -Fx 'name = "paste"' "$RUNNER_TEMP/package.lock"; then
             echo "::error::The published lockfile contains paste"
             exit 1
