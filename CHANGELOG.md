@@ -8,6 +8,23 @@ Until 1.0, a minor version (0.x.0) may change behavior or settings.
 
 ## [Unreleased]
 
+## [1.16.0] - 2026-12-09
+
+### Added
+
+- **Print active file.** Go to Settings → Files to print the current text
+  in your browser, including unsaved edits. Markdown, HTML and
+  reStructuredText use the built-in preview formatting.
+- **Copy a file from the explorer.** Right-click a local file in the Files
+  tree and choose Copy File, then paste it into a folder in your file manager.
+
+## [1.15.1] - 2026-12-06
+
+### Fixed
+
+- **Dependency maintenance.** Updated `pin-project-lite` from the yanked
+  `0.2.17` release to `0.2.19`.
+
 ## [1.15.0] - 2026-12-02
 
 ### Added

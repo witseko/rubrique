@@ -42,6 +42,8 @@ pub enum ExplorerAction {
     OpenInBrowser(PathBuf),
     /// Put this text on the clipboard.
     Copy(String),
+    /// Put this local file on the system clipboard as a file reference.
+    CopyFile(PathBuf),
     /// Re-read the folders from disk.
     Refresh,
     /// Fold the explorer to a thin strip.
@@ -796,7 +798,7 @@ fn show_file(
     if response.hovered() {
         set_hovered(ui, HoveredFile { path: file.path.clone(), rect: response.rect });
     }
-    file_menu(&response, &file.path, context, None, files, action);
+    file_menu(&response, file, context, None, files, action);
 }
 
 /// Modified clicks change the selection. Plain clicks open or rename the file.
@@ -1052,12 +1054,13 @@ fn root_menu(
 /// Right-click menu for a file, with "Exit terminal" when it is a .tmux file.
 pub(super) fn file_menu(
     response: &egui::Response,
-    path: &Path,
+    file: &FsNode,
     context: &TreeContext,
     exit: Option<(&str, bool)>,
     files: &FileRows,
     action: &mut Option<ExplorerAction>,
 ) {
+    let path = file.path.as_path();
     response.context_menu(|ui| {
         let count = files.target_count(path);
         let single_file = count == 1;
@@ -1074,6 +1077,7 @@ pub(super) fn file_menu(
                 ui.separator();
             }
             open_in_browser_item(ui, path, action);
+            copy_file_item(ui, file, action);
             copy_items(ui, path, context, action);
             ui.separator();
             if encryption_item(ui, path, context, action) {
@@ -1211,6 +1215,23 @@ fn new_menu(ui: &mut Ui, folder: &Path, context: &TreeContext, action: &mut Opti
     true
 }
 
+/// Offer to copy a local file for pasting in a file manager.
+fn copy_file_item(ui: &mut Ui, file: &FsNode, action: &mut Option<ExplorerAction>) {
+    if crate::remote::is_mirror(&file.path) {
+        return;
+    }
+    let disabled_tip =
+        if file.is_symlink { "Copy File is unavailable for symbolic links" } else { "Select a single file" };
+    let copy = ui
+        .add_enabled(!file.is_symlink, egui::Button::new("Copy File"))
+        .on_hover_text("Paste a copy in your file manager")
+        .on_disabled_hover_text(disabled_tip);
+    if copy.clicked() {
+        *action = Some(ExplorerAction::CopyFile(file.path.clone()));
+        ui.close();
+    }
+}
+
 /// "Copy absolute path", "Copy relative path" and "Copy name".
 fn copy_items(ui: &mut Ui, path: &Path, context: &TreeContext, action: &mut Option<ExplorerAction>) {
     let choices = [
@@ -1268,6 +1289,7 @@ mod tests {
         positions: [egui::Pos2; 4],
         folder_position: egui::Pos2,
         hide_middle: bool,
+        symlink_row: Option<usize>,
         highlighted: Vec<PathBuf>,
         editor: String,
         dialog_open: bool,
@@ -1325,7 +1347,16 @@ mod tests {
                             .inner;
                         self.positions[index] = row.inner.rect.center();
                         file_click(&row.inner, path, &mut files, &mut action);
-                        super::file_menu(&row.inner, path, &context, None, &files, &mut action);
+                        let file = super::FsNode {
+                            path: path.to_path_buf(),
+                            name: (*name).to_owned(),
+                            kind: super::NodeKind::File,
+                            is_symlink: self.symlink_row == Some(index),
+                            expanded: false,
+                            children: super::Children::NotLoaded,
+                            encrypted: false,
+                        };
+                        super::file_menu(&row.inner, &file, &context, None, &files, &mut action);
                     }
                     files.update(ui);
                     action = action.take().or_else(|| files.keyboard_delete(ui).map(ExplorerAction::Delete));
@@ -1398,8 +1429,15 @@ mod tests {
     }
 
     #[test]
+    fn file_menu_disables_copy_file_for_a_symlink() {
+        let mut tree = FileTree { symlink_row: Some(0), ..FileTree::default() };
+        tree.frame(Vec::new());
+        assert!(tree.click_menu_item(0, "Copy File").is_none());
+    }
+
+    #[test]
     fn file_menu_disables_single_file_actions_on_a_selection() {
-        for item in ["Copy absolute path", "Copy relative path", "Copy name", "Rename…"] {
+        for item in ["Copy File", "Copy absolute path", "Copy relative path", "Copy name", "Rename…"] {
             let mut tree = FileTree::default();
             tree.frame(Vec::new());
             tree.click(0, Modifiers::NONE);
@@ -1412,6 +1450,9 @@ mod tests {
             tree.click(1, Modifiers::SHIFT);
             let action = tree.click_menu_item(2, item);
             match item {
+                "Copy File" => {
+                    assert!(matches!(action, Some(ExplorerAction::CopyFile(path)) if path == Path::new("three.md")));
+                }
                 "Rename…" => {
                     assert!(matches!(action, Some(ExplorerAction::Rename(path)) if path == Path::new("three.md")));
                 }

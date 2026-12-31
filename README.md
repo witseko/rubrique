@@ -82,6 +82,11 @@ the libraries listed under [Build](#build) first.
 - Keep several folders in one explorer. Right-click a folder to create a
   file, folder or terminal. Double-click a file, folder or tab to rename
   it, or right-click to delete it.
+- Right-click a local regular file and choose Copy File, then paste it in Finder
+  or a Linux file manager that accepts `text/uri-list` for file copies.
+  GNOME Files on Ubuntu 22.04 requires a different clipboard format.
+  Wayland sessions need a compositor with clipboard data control or a
+  working XWayland clipboard bridge.
 - Use the Files header to collapse the tree or restore the folders you had open.
   Right-click a folder to expand or collapse everything inside it.
 - Choose File > Clone repository, paste an HTTPS or SSH address and pick

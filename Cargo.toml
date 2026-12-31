@@ -1,6 +1,6 @@
 [package]
 name = "rubrique"
-version = "1.15.0"
+version = "1.16.0"
 edition = "2024"
 description = "A fast editor, agentic on demand."
 license = "MIT"
@@ -39,6 +39,8 @@ eframe = { version = "0.37.0", default-features = false, features = [
     "wayland",
     "x11",
 ] }
+# Already used by eframe for text and images. Use its native file clipboard too.
+arboard = { version = "3.7", default-features = false }
 egui_extras = { version = "0.37.0", default-features = false, features = ["file", "image", "gif", "webp"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico"] }
 # Native "choose a folder" window for adding explorer folders. On Linux it

@@ -10,6 +10,7 @@ mod agent_history;
 mod ask;
 mod changes_panel;
 mod clone_repo;
+mod copy_file;
 mod delegate;
 mod delete;
 mod drafts;
@@ -27,6 +28,7 @@ mod native_menu;
 mod new_entry;
 mod open_path;
 mod openrig;
+mod printing;
 mod privacy;
 mod remote;
 mod scratch_paths;
@@ -93,7 +95,8 @@ use crate::settings::accessibility::{
 };
 use crate::settings::layout::{ExplorerView, PreviewMode, TabPosition};
 use crate::settings::view::{
-    AiInfo, AppearanceInfo, ScratchInfo, SettingsAction, SettingsGroup, TerminalsInfo, VoiceInfo, show_settings,
+    AiInfo, AppearanceInfo, FilesInfo, ScratchInfo, SettingsAction, SettingsGroup, TerminalsInfo, VoiceInfo,
+    show_settings,
 };
 use crate::settings::{Settings, default_agents_folder, default_scratch_folder, default_skills_folder, themes_folder};
 use crate::terminal::agent_sessions::SessionHistory;
@@ -366,6 +369,8 @@ pub struct RubriqueApp {
     /// Message for the status bar and the egui time (seconds) it was first
     /// shown; `NaN` until the next frame fills it in.
     status_message: Option<(String, f64)>,
+    /// The clipboard used for file references.
+    file_clipboard: copy_file::FileClipboard,
     /// Cursor and count stats from the last editor frame.
     stats: Option<TextStats>,
     /// Last title sent to the window, to avoid resending it every frame.
@@ -466,6 +471,8 @@ pub struct RubriqueApp {
     install: install::InstallState,
     /// The HTML preview drawn by a Chromium browser.
     html_snapshots: html_snapshot::HtmlSnapshots,
+    /// Temporary pages handed off to the browser for printing.
+    print_folder: Option<printing::PrintFolder>,
     /// Unsaved edits kept between runs.
     drafts: drafts::DraftState,
     /// Scratch key for this session, PIN lock screen and their dialogs.
@@ -537,6 +544,7 @@ impl RubriqueApp {
             #[cfg(target_os = "macos")]
             native_menu: native_menu::NativeMenuState::NotYet,
             status_message: None,
+            file_clipboard: copy_file::FileClipboard::default(),
             stats: None,
             window_title: String::new(),
             themes,
@@ -584,6 +592,7 @@ impl RubriqueApp {
             voice: voice::VoiceState::default(),
             install: install::InstallState::default(),
             html_snapshots: html_snapshot::HtmlSnapshots::default(),
+            print_folder: None,
             drafts: drafts::DraftState::default(),
             privacy,
             remote: remote::RemoteState::default(),
@@ -1384,6 +1393,7 @@ impl RubriqueApp {
 
     /// The settings window's content. Theme picks apply at once.
     fn settings_panel(&mut self, ui: &mut Ui) {
+        let can_print = self.can_print_document();
         let folder = themes_folder();
         let scratch_folder = self.settings.scratch_folder_or_default();
         let install = self.install_status();
@@ -1432,14 +1442,12 @@ impl RubriqueApp {
             },
             highlight,
             &mut self.settings.accessibility,
-            scratch,
-            &mut self.settings.note_marks,
+            FilesInfo { scratch, note_marks: &mut self.settings.note_marks, html_preview, can_print },
             privacy,
             ai,
             voice,
             terminals,
             openrig,
-            html_preview,
             self.update.settings_info(&mut self.settings.updates),
         );
         // Rules edited in the Highlights group color plain text at once;
@@ -1505,6 +1513,7 @@ impl RubriqueApp {
             SettingsAction::CheckRemoteRig(host) => self.openrig.check_remote_rig(ctx, host),
             SettingsAction::OpenRigToggled => self.write_settings(),
             SettingsAction::CheckHtmlBrowser => self.check_html_browser(),
+            SettingsAction::PrintDocument => self.print_document(ctx),
             SettingsAction::Copy(text) => self.install_action(ctx, InstallAction::Copy(text)),
             SettingsAction::Install(action) => self.install_action(ctx, action),
             SettingsAction::CheckForUpdates => self.start_update_check(ctx),
@@ -2019,6 +2028,7 @@ impl RubriqueApp {
             }
             ExplorerAction::OpenInBrowser(path) => self.open_file_in_browser(ctx, &path),
             ExplorerAction::Copy(text) => self.copy_to_clipboard(ctx, text),
+            ExplorerAction::CopyFile(path) => self.copy_file(&path),
             ExplorerAction::HideExplorer => self.settings.layout.explorer_hidden = true,
             ExplorerAction::Refresh => {
                 self.roots.iter_mut().for_each(FsNode::refresh);
