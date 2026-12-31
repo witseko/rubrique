@@ -293,7 +293,7 @@ fn skill_details(ui: &mut Ui, skill: &Skill) -> Option<SettingsAction> {
     };
     ui.label(RichText::new(what).size(SMALL_SIZE).weak());
     egui::Frame::new()
-        .fill(ui.visuals().code_bg_color)
+        .fill(ui.visuals().code.bg_color)
         .corner_radius(BADGE_RADIUS)
         .inner_margin(Margin::symmetric(8, 6))
         .show(ui, |ui| {

@@ -151,7 +151,7 @@ impl HighlightStyle {
             strong: visuals.strong_text_color(),
             weak: visuals.weak_text_color(),
             accent: visuals.hyperlink_color,
-            code_background: visuals.code_bg_color,
+            code_background: visuals.code.bg_color,
             syntax: SyntaxColors::new(code_colors, visuals),
             text_rules: installed_text_rules(ui.ctx()),
         }

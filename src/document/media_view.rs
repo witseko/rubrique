@@ -31,7 +31,7 @@ pub enum MediaEvent {
 /// An image's width and height in pixels, once it has loaded.
 pub fn image_pixels(ctx: &egui::Context, path: &Path) -> Option<[usize; 2]> {
     match ctx.try_load_image(&image_uri(path), SizeHint::default()) {
-        Ok(ImagePoll::Ready { image }) => Some(image.size),
+        Ok(ImagePoll::Ready { image }) => Some(image.resolution()),
         _ => None,
     }
 }

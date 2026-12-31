@@ -185,7 +185,7 @@ fn source_box(ui: &mut Ui, heading: &str, parts: &[(String, Look)]) {
         }
         job.append(text, 0.0, format);
     }
-    egui::Frame::new().fill(visuals.code_bg_color).corner_radius(6).inner_margin(8).show(ui, |ui| {
+    egui::Frame::new().fill(visuals.code.bg_color).corner_radius(6).inner_margin(8).show(ui, |ui| {
         ui.set_width(ui.available_width());
         job.wrap.max_width = ui.available_width();
         ui.label(job);

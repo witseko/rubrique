@@ -420,7 +420,7 @@ fn code_action_id() -> egui::Id {
 fn render_code(ui: &mut Ui, look: &Look, info: &str, code: &str) {
     let visuals = ui.visuals();
     let frame = egui::Frame::new()
-        .fill(visuals.code_bg_color)
+        .fill(visuals.code.bg_color)
         .stroke(visuals.widgets.noninteractive.bg_stroke)
         .corner_radius(CODE_RADIUS)
         .inner_margin(Margin { top: CODE_HEADER_TOP, ..Margin::symmetric(CODE_MARGIN.0, CODE_MARGIN.1) });
@@ -1433,7 +1433,7 @@ fn image_fallback(ui: &mut Ui, alt: &str, why: &str) {
 fn video_card(ui: &mut Ui, alt: &str, path: &Path) {
     let visuals = ui.visuals();
     let frame = egui::Frame::new()
-        .fill(visuals.code_bg_color)
+        .fill(visuals.code.bg_color)
         .stroke(visuals.widgets.noninteractive.bg_stroke)
         .corner_radius(CODE_RADIUS)
         .inner_margin(Margin::symmetric(12, 8));

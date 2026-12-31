@@ -89,7 +89,7 @@ pub fn memo_row(ui: &mut Ui, link: &MemoLink) {
     let visuals = ui.visuals().clone();
     let mut action = None;
     egui::Frame::new()
-        .fill(visuals.code_bg_color)
+        .fill(visuals.code.bg_color)
         .stroke(visuals.widgets.noninteractive.bg_stroke)
         .corner_radius(ROW_RADIUS)
         .inner_margin(egui::Margin::symmetric(10, 8))
@@ -197,7 +197,7 @@ fn seek_bar(ui: &mut Ui, position: f64, duration: f64) -> Option<f64> {
     painter.rect_filled(played, TRACK_HEIGHT / 2.0, visuals.hyperlink_color);
     let knob = egui::pos2(knob_x, track.center().y);
     let knob_radius = if response.hovered() || response.dragged() { KNOB_RADIUS } else { KNOB_RADIUS - 1.5 };
-    painter.circle(knob, knob_radius, visuals.hyperlink_color, Stroke::new(1.5, visuals.code_bg_color));
+    painter.circle(knob, knob_radius, visuals.hyperlink_color, Stroke::new(1.5, visuals.code.bg_color));
     let pressed = response.interact_pointer_pos()?;
     if !(response.clicked() || response.dragged() || response.drag_stopped()) {
         return None;

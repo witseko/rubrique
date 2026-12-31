@@ -211,8 +211,9 @@ mod tests {
                 panic!("expected pixels for the PDF page");
             };
             assert_eq!(page_count, 2);
-            assert_eq!(image.size.iter().max(), Some(&1800));
-            assert_eq!(image.pixels[image.pixels.len() / 2], color);
+            assert_eq!(image.resolution().iter().max(), Some(&1800));
+            let pixels = image.pixels();
+            assert_eq!(pixels[pixels.len() / 2], color);
         }
         assert!(page(&bytes, 2).is_err());
     }
