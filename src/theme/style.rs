@@ -192,7 +192,7 @@ fn visuals(base: Base, palette: &Palette) -> Visuals {
     visuals.extreme_bg_color = background;
     visuals.text_edit_bg_color = Some(background);
     visuals.faint_bg_color = color(palette.surface);
-    visuals.code_bg_color = color(palette.code_background);
+    visuals.code.bg_color = color(palette.code_background);
     visuals.hyperlink_color = accent;
     visuals.warn_fg_color = color(palette.warning);
     visuals.error_fg_color = color(palette.error);

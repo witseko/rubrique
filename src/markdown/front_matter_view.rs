@@ -40,7 +40,7 @@ const CARD_RADIUS: u8 = 8;
 pub(super) fn render_front_matter(ui: &mut Ui, sizes: &CardSizes, front: &FrontMatter) {
     let visuals = ui.visuals();
     let frame = egui::Frame::new()
-        .fill(visuals.code_bg_color)
+        .fill(visuals.code.bg_color)
         .stroke(visuals.widgets.noninteractive.bg_stroke)
         .corner_radius(CARD_RADIUS)
         .inner_margin(Margin::symmetric(24, 20));

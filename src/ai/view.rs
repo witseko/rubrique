@@ -582,7 +582,7 @@ fn fold_label(ui: &mut Ui, text: RichText, open: bool) -> Response {
 /// `contents` on the code background, full width.
 fn boxed(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
     egui::Frame::new()
-        .fill(ui.visuals().code_bg_color)
+        .fill(ui.visuals().code.bg_color)
         .corner_radius(5)
         .inner_margin(egui::Margin::symmetric(8, 6))
         .show(ui, |ui| {
