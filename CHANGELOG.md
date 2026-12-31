@@ -12,6 +12,281 @@ Until 1.0, a minor version (0.x.0) may change behavior or settings.
 
 - **Read aloud.** Download the English Phonon model once in Settings, then
   select text and click Read aloud to hear it offline.
+
+## [1.16.0] - 2026-12-09
+
+### Added
+
+- **Print active file.** Go to Settings → Files to print the current text
+  in your browser, including unsaved edits. Markdown, HTML and
+  reStructuredText use the built-in preview formatting.
+- **Copy a file from the explorer.** Right-click a local file in the Files
+  tree and choose Copy File, then paste it into a folder in your file manager.
+
+## [1.15.1] - 2026-12-06
+
+### Fixed
+
+- **Dependency maintenance.** Updated `pin-project-lite` from the yanked
+  `0.2.17` release to `0.2.19`.
+
+## [1.15.0] - 2026-12-02
+
+### Added
+
+- **Close all tabs.** Right-click a tab (in the strip or the Tabs list)
+  and pick Close all to close every tab; tabs with unsaved changes stay
+  open.
+- **Close a tab group.** With several folders in the explorer, right-click
+  a group's chip, or one of its tabs, and pick Close group to close all the
+  tabs of that folder.
+- **Open in Browser from the explorer.** Right-click a Markdown, HTML or
+  reStructuredText file in the Files tree and pick Open in Browser to see
+  the page in the default web browser, without opening it in a tab first.
+
+### Fixed
+
+- **Last file in a long tree.** The Files tree leaves room under its last
+  row, so the sideways scroll bar no longer covers it when you scroll to
+  the bottom.
+
+## [1.14.0] - 2026-11-29
+
+### Added
+
+- **Hide the explorer.** A button at the right of the Files header (or of
+  the Files | Tabs switch) folds the explorer to a thin strip, so the page
+  gets the width; the button on the strip brings it back, and the Files
+  menu under it stays at hand. View > Explorer does the same, and the
+  choice is remembered between runs.
+
+## [1.13.0] - 2026-11-28
+
+### Changed
+
+- **Linux needs poppler-utils for PDF previews.** On Linux, install
+  `poppler-utils` (the `.deb` package recommends it) to keep previewing PDF
+  files; without it the preview says what to install. macOS draws PDF pages
+  with Core Graphics and needs nothing new.
+- **Faster to build.** Rubrique builds with about 70 fewer libraries (281
+  to 212 on macOS, 293 to 228 on Linux), so `cargo install` is faster.
+
+### Fixed
+
+- **Remove the last folder.** Remove from explorer works on the only folder
+  left, so the explorer can be empty again.
+- **OpenRig settings card.** The openrig.dev link no longer covers the
+  description at the top of Settings → OpenRig; it now sits next to the
+  name, and the description wraps below.
+
+## [1.12.1] - 2026-11-27
+
+### Fixed
+
+- **Library updates.** Patch updates of the libraries Rubrique uses for
+  regular expressions, ZIP files and clearing secrets from memory.
+
+## [1.12.0] - 2026-11-27
+
+### Changed
+
+- **New interface font.** The app now uses Inter, a font made for screens,
+  in place of the thin default font. Headings, bold text and dialog titles
+  are truly bold, and interface text is a point smaller and crisper, so
+  the explorer, tabs and status bar look calmer and fit more.
+- **Luminous theme.** The default dark theme, formerly Indigo, is now
+  called Luminous: its links, cursor, focus outlines and selection are
+  Luminous Blue, after the WGSN and Coloro colour of the year 2027, in
+  place of lavender. A saved choice of Indigo keeps working.
+- **Blue app icon.** The "R" icon now sits on a Luminous Blue tile.
+- **Calmer layout.** The preview keeps its text in a centered column of
+  comfortable reading width in a wide window. Icons in the toolbars and
+  status bar rest in a muted color and brighten under the mouse, the file
+  path in the status bar is quieter, and the Find bar's buttons lose their
+  boxes.
+
+## [1.11.0] - 2026-11-23
+
+### Added
+
+- **Open file.** File → Open file... shows the system's file window; pick
+  one file or several and each opens in a tab. A file outside every
+  explorer folder brings its folder into the explorer. The same command is
+  in the Files menu and on a right click of the Add folder button.
+- **Shell colors.** Shell scripts (`.sh`, `.bash`, `.zsh`, `.bashrc`,
+  `.zshrc`) and `bash`, `sh`, `shell` and `zsh` code blocks are colored:
+  command names, comments, strings, heredocs, variables and keywords like
+  `if`, `for` and `done`.
+
+### Fixed
+
+- **Seat inspector header in a narrow window.** The seat's title and its
+  address no longer draw on top of each other: the address now sits on its
+  own line under "Seat pod.seat".
+
+## [1.10.0] - 2026-11-21
+
+### Added
+
+- **File paths, file names and links in text highlights.** Settings →
+  Highlights has three more rules: File path (`/var/log/app.log`,
+  `~/notes/todo.txt`, `src/app/main.rs`, `C:\Users\me\notes.txt`), File
+  name (`report.csv`, `Cargo.toml`) and URL. They are added once to the
+  rules you already have, which keep their order; change, switch off or
+  delete them like any other rule.
+- **OpenRig team editor.** A rig spec (`rig.yaml`) opens as a form: pods
+  and their seats, a seat inspector, the links between seats ("build
+  delegates to review") and the team settings, with Form / Source at the
+  top right to see the same file as YAML. Saving changes only what you
+  edited, so comments and the fields the form does not show stay as
+  written. Validate checks the team with `rig spec validate` and preflight
+  and marks the fields with problems; Launch shows the seats `rig up
+  --plan` would start, and starts them only when you press Launch under
+  that plan. The plus button in the Explorer's OpenRig section creates a
+  team from the starter, the factory or a blank one, and a built-in team
+  opens read-only with Duplicate to edit. Needs Settings > OpenRig > Use
+  OpenRig.
+- **Terminal full screen.** Press `Cmd+Shift+Enter` in a terminal tab, or
+  click the new button in its status bar (also View → Terminal full
+  screen), and the terminal fills the screen with no explorer, tabs or
+  bars around it. The same keys bring the window back as it was; switching
+  to another kind of tab does too.
+- **Seat setup.** Add a seat to a running OpenRig team from the explorer:
+  click + next to a rig (or right-click it), then choose its name, pod,
+  provider (Claude Code, Codex or Pi), model, reasoning effort,
+  permissions, working folder and the first instructions it gets once it
+  starts. Right-click a seat and choose Seat setup to change its model,
+  effort, permissions or working folder, and restart it now or let the
+  change wait for its next launch. If a step fails, the dialog says which
+  one and what was already done.
+
+### Changed
+
+- **Git only in repositories you trust.** Rubrique no longer runs git in
+  a repository until you trust it: the status bar shows "Not trusted",
+  and a click on it explains why and offers Trust this repository. A
+  repository's own settings can start programs when git runs, so a folder
+  from a zip or a shared drive could run code as soon as you opened a
+  file in it. Repositories you clone in Rubrique are trusted at once;
+  trust each existing one with one click.
+- **Preview stays in your folder.** Images and links to Markdown files in
+  the preview reach only files inside the explorer folder that holds the
+  note (or its bundle, or the note's own folder when it is in neither).
+  An image outside shows its alt text, with the reason on hover.
+
+### Fixed
+
+- **Checked whisper model download.** The voice memo model downloaded
+  from Settings is checked against a checksum built into the app before
+  it is used. A damaged or altered download is deleted, with a message to
+  try again.
+- **Safer opening with the system app.** A file whose name starts with
+  `-` now opens as that file in its default app, instead of being read
+  as an option by `open` or `xdg-open`.
+- **Stricter clone addresses.** Clone from Git refuses an address whose
+  host starts with `-`, such as `ssh://-oProxyCommand=x/repo`, so it can
+  never reach `ssh` as an option.
+- **Ask AI with selected text.** Clicking Ask in the status bar opens the
+  prompt for the selected text in the Markdown preview.
+
+## [1.9.0] - 2026-11-21
+
+### Added
+
+- **OpenRig switch.** Settings → OpenRig has a Use OpenRig switch, off
+  by default (on for settings that already list a remote rig). Off, the
+  OpenRig section, Send to OpenRig and remote rigs are hidden, and seats
+  show as plain terminals. The page shows the OpenRig mark and a link to
+  openrig.dev.
+- **Remote OpenRig rigs in Settings.** Settings → OpenRig lists your
+  remote rigs. Add one by SSH host (the hosts in `~/.ssh/config` are one
+  click away), remove one, or click Check to see its seats, or what is
+  missing: the SSH login, rig on that computer, or a running team.
+- **OpenRig section.** OpenRig seats have their own section in the
+  explorer, under Terminals, with a group per rig and its pods. Seats of
+  remote rigs show as `rig@host`; open one to watch and type into it over
+  SSH (tmux must be installed on that computer). Right-click a seat to send
+  it a step from the open document, copy its address or attach command,
+  open it in the Terminal app, or stop it. Terminals and OpenRig start
+  folded when they have nothing to show.
+- **Focus a list.** Double-click the Terminals or OpenRig header (or the
+  empty space under the list) to fold the file tree (and, for OpenRig,
+  Terminals) and give that list the whole explorer. Double-click again to
+  fold the sections back as they were.
+
+### Changed
+
+- **Text size slider.** Settings → Accessibility sets the text size with
+  a slider from 80% to 200% in steps of 5%, in place of five fixed sizes.
+  Cmd/Ctrl + plus and minus, the wheel and View → Text size move one
+  step. A size you saved before stays as it was.
+- **One zoom for the text area.** The Editor font size slider is gone
+  from Settings → Accessibility: Text area zoom now sets the size of the
+  source editor and the preview together. A saved editor font size is no
+  longer used, so set the zoom again if the editor looks different.
+- **Line numbers in their own column.** The line numbers sit on a tinted
+  strip with a thin line between them and the text, and the number of the
+  line with the cursor stands out. Click a number to select its line.
+
+### Fixed
+
+- **Header buttons in a narrow explorer.** When the explorer is too narrow
+  for the buttons next to FILES, one menu button takes their place, with
+  the same commands by name. The buttons no longer draw over the title.
+
+## [1.8.0] - 2026-11-20
+
+### Added
+
+- **Terminal groups.** With several explorer folders or an OpenRig team,
+  the Terminals list groups sessions by the folder they run in, with the
+  folder's color, then "Other" for the rest. OpenRig seats (`seat@rig`) go
+  under one OpenRig group, with a group per rig and a sub-group per pod. Click a group's header to fold
+  it; drag a terminal to reorder it inside its group.
+- **Remote OpenRig rigs.** Send to OpenRig can send a document step to a
+  seat on another computer, reached over SSH. Choose Add remote rig in the
+  rig list, pick or type an SSH host, and choose a seat there. Task cards
+  show which computer a task is on and check it there. No OpenRig CLI is
+  needed on this computer for a remote rig.
+
+### Changed
+
+- **Default AI agent.** Codex is the default for Ask and notes, and for
+  summaries and names. Settings → AI keeps any tool choices you saved.
+
+## [1.7.0] - 2026-11-20
+
+### Added
+
+- **New version notice.** Rubrique asks once whether to check for new
+  versions once a day. When a newer release is out, a card at the bottom of
+  the file list says so, with Download (the release page) and Skip. Settings
+  > Updates turns the daily check on or off and has Check now. The check only
+  asks GitHub for the newest version number; nothing is installed.
+
+### Fixed
+
+- **Zoom on Ubuntu.** Ctrl+scroll scales the window or the text under the
+  pointer, and changes in Settings > Accessibility redraw the editor and preview.
+
+## [1.6.1] - 2026-11-20
+
+### Fixed
+
+- **Grok is found when Rubrique starts from Finder.** Settings > AI no
+  longer says "Not found" for a Grok CLI installed with its own installer
+  (in `~/.grok/bin`).
+
+## [1.6.0] - 2026-11-20
+
+### Added
+
+- **Voice notes on selected text.** Select a passage in a local, unencrypted
+  Markdown file, choose Add note, then Record voice note. Stop to attach the
+  recording and play it from the Notes panel.
+- **Send to OpenRig.** Select a document step in Markdown and use Tasks to
+  send it to a seat on a local OpenRig team. Reopen the file to check the
+  saved task's status and read its result.
 - **Document and spreadsheet previews.** Browse PDF pages, read text from
   DOC and DOCX, and switch between sheets in XLS, XLSX and ODS workbooks.
   View CSV and TSV as tables, or switch to Source to edit them. Legacy

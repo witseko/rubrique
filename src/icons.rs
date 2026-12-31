@@ -12,6 +12,8 @@ pub const BUTTON_HEIGHT: f32 = BUTTON_SIZE.y;
 /// Line width of every icon: bold like the app icon's "R", but thin
 /// enough to stay sharp at 14 px.
 const LINE: f32 = 1.5;
+/// Radius of an agent's dot in the `OpenRig` icon.
+const RIG_NODE: f32 = 2.0;
 
 /// The icons Rubrique draws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,10 +50,14 @@ pub enum Icon {
     /// A terminal (a tmux session). The `>_` prompt is the accent, so it can
     /// carry the status color of the agent inside.
     Terminal,
+    /// The group of `OpenRig` agents in the Terminals list.
+    OpenRig,
     /// Add one more of what the section lists (a new terminal).
     Plus,
     /// Show or hide the right panel: a window whose right column is the accent.
     SidePanel,
+    /// Show or hide the explorer: a window whose left column is the accent.
+    Explorer,
     /// An encrypted file: a padlock whose keyhole is the accent.
     Lock,
     /// Add an audio file as a memo: a waveform with the plus badge.
@@ -101,6 +107,12 @@ pub enum Icon {
     /// Open the folders again (the Files header): the same line with the
     /// chevrons pointing away from it.
     ExpandAll,
+    /// The buttons of a row too narrow to show them, as one menu (the Files
+    /// header): three lines, the middle one the accent.
+    Menu,
+    /// Fill the screen with the terminal (the status bar of a terminal
+    /// tab): four corners pointing out; the top right one is the accent.
+    FullScreen,
 }
 
 /// A flat button with `icon` and a hover tip. `active` keeps it highlighted
@@ -116,7 +128,15 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, label: &str, tip: &str, active: bool
     } else {
         Color32::TRANSPARENT
     };
-    let color = if active { visuals.strong_text_color() } else { ui.style().interact(&response).fg_stroke.color };
+    // Muted at rest, so rows of icons stay quiet beside the text; full
+    // strength under the mouse, with keyboard focus, or while active.
+    let color = if active {
+        visuals.strong_text_color()
+    } else if response.hovered() || response.has_focus() {
+        ui.style().interact(&response).fg_stroke.color
+    } else {
+        visuals.weak_text_color()
+    };
     let painter = ui.painter();
     painter.rect_filled(rect, visuals.widgets.inactive.corner_radius, fill);
     // A badge cuts a gap into the shape in the color behind the icon.
@@ -199,15 +219,11 @@ fn paint(painter: &Painter, icon: Icon, center: Pos2, colors: Colors) {
             }
             painter.circle_filled(center, 1.6, accent);
         }
-        Icon::FolderPlus => {
-            // Folder with a tab; the round plus badge at the bottom right is the accent.
-            let outline = [at(-6.5, -5.5), at(-2.0, -5.5), at(-0.4, -3.9), at(6.5, -3.9), at(6.5, 5.5), at(-6.5, 5.5)];
-            stroke_path(painter, &round_corners(&outline, CORNER, true), true, line);
-            plus_badge(painter, at(4.0, 3.5), accent, behind);
-        }
+        Icon::FolderPlus => paint_folder_plus(painter, center, line, accent, behind),
         Icon::ServerPlus => paint_server_plus(painter, center, colors),
         Icon::Plus => plus(painter, center, 5.0, line),
-        Icon::SidePanel => paint_side_panel(painter, center, line, detail),
+        Icon::SidePanel => paint_side_panel(painter, center, line, detail, 1.0),
+        Icon::Explorer => paint_side_panel(painter, center, line, detail, -1.0),
         Icon::NewScratch => paint_new_scratch(painter, center, line, detail),
         Icon::Lock => paint_lock(painter, center, 1.0, color, accent),
         Icon::AudioPlus => paint_audio_plus(painter, center, line, accent, behind),
@@ -225,8 +241,9 @@ fn paint(painter: &Painter, icon: Icon, center: Pos2, colors: Colors) {
         Icon::TabList => paint_tab_list(painter, center, line, detail),
         Icon::Branch => paint_branch(painter, center, line, detail),
         Icon::Pencil => paint_pencil(painter, center, line, detail),
-        Icon::CollapseAll => paint_fold_all(painter, center, line, detail, true),
-        Icon::ExpandAll => paint_fold_all(painter, center, line, detail, false),
+        Icon::CollapseAll | Icon::ExpandAll => paint_fold_all(painter, center, line, detail, icon == Icon::CollapseAll),
+        Icon::Menu => paint_menu(painter, center, line, detail),
+        Icon::FullScreen => paint_full_screen(painter, center, line, detail),
         Icon::Refresh => {
             // Most of a circle; the arrowhead at its end is the accent.
             let radius = 5.6;
@@ -275,6 +292,7 @@ fn paint(painter: &Painter, icon: Icon, center: Pos2, colors: Colors) {
             painter.circle_filled(center, 2.1, accent);
         }
         Icon::Terminal => paint_terminal(painter, center, line, detail),
+        Icon::OpenRig => paint_openrig(painter, center, color, accent),
         Icon::Code => {
             // Angle brackets; the slash between them is the accent.
             stroke_path(painter, &[at(-2.5, -4.0), at(-6.5, 0.0), at(-2.5, 4.0)], false, line);
@@ -299,6 +317,22 @@ fn paint(painter: &Painter, icon: Icon, center: Pos2, colors: Colors) {
 
 /// A small flat button with `icon` (like a tab's close cross), `size` wide
 /// and tall. `label` is what screen readers announce.
+/// Three agents joined in a triangle; the one on top is the accent.
+fn paint_openrig(painter: &Painter, center: Pos2, color: Color32, accent: Color32) {
+    paint_openrig_mark(painter, center, 1.0, color, accent);
+}
+
+/// The `OpenRig` mark at `scale` times the icon size (the Settings logo is
+/// larger): three agents joined in a triangle, the top one the accent.
+pub fn paint_openrig_mark(painter: &Painter, center: Pos2, scale: f32, color: Color32, accent: Color32) {
+    let at = |x: f32, y: f32| center + vec2(x, y) * scale;
+    let (top, left, right) = (at(0.0, -4.5), at(-5.0, 4.0), at(5.0, 4.0));
+    stroke_path(painter, &[top, left, right], true, Stroke::new(LINE * scale.sqrt(), color));
+    painter.circle_filled(left, RIG_NODE * scale, color);
+    painter.circle_filled(right, RIG_NODE * scale, color);
+    painter.circle_filled(top, RIG_NODE * scale, accent);
+}
+
 /// Draw `icon` alone (no button) centered on `center`.
 pub fn paint_icon(painter: &Painter, icon: Icon, center: Pos2, line: Color32, accent: Color32, behind: Color32) {
     paint(painter, icon, center, Colors { line, accent, behind });
@@ -358,6 +392,14 @@ fn paint_filter(painter: &Painter, center: Pos2, line: Stroke, detail: Stroke) {
     let cone = [at(-6.5, -5.5), at(6.5, -5.5), at(1.6, 0.5), at(-1.6, 0.5)];
     stroke_path(painter, &round_corners(&cone, CORNER, true), true, line);
     stroke_path(painter, &[at(-1.6, 0.5), at(-1.6, 6.5), at(1.6, 4.5), at(1.6, 0.5)], false, detail);
+}
+
+/// Three lines one under another; the middle one is the accent.
+fn paint_menu(painter: &Painter, center: Pos2, line: Stroke, detail: Stroke) {
+    let at = |x: f32, y: f32| center + vec2(x, y);
+    for (y, stroke) in [(-4.5, line), (0.0, detail), (4.5, line)] {
+        stroke_path(painter, &[at(-6.0, y), at(6.0, y)], false, stroke);
+    }
 }
 
 /// Three rows with a dot before each, the lower two indented under the
@@ -573,14 +615,33 @@ fn paint_browser(painter: &Painter, center: Pos2, line: Stroke, detail: Stroke) 
     stroke_path(painter, &[at(6.5, -6.5), at(0.5, -0.5)], false, detail);
 }
 
-/// A window split in two; the lines in the right column are the accent.
-fn paint_side_panel(painter: &Painter, center: Pos2, line: Stroke, detail: Stroke) {
-    let at = |x: f32, y: f32| center + vec2(x, y);
+/// A window split in two; the lines in the narrow column are the accent.
+/// `side` is 1.0 for the column on the right, -1.0 for the left.
+fn paint_side_panel(painter: &Painter, center: Pos2, line: Stroke, detail: Stroke, side: f32) {
+    let at = |x: f32, y: f32| center + vec2(x * side, y);
     let window = [at(-6.5, -5.5), at(6.5, -5.5), at(6.5, 5.5), at(-6.5, 5.5)];
     stroke_path(painter, &round_corners(&window, CORNER, true), true, line);
     stroke_path(painter, &[at(1.5, -5.5), at(1.5, 5.5)], false, line);
     stroke_path(painter, &[at(3.6, -2.5), at(4.4, -2.5)], false, detail);
     stroke_path(painter, &[at(3.6, 0.0), at(4.4, 0.0)], false, detail);
+}
+
+/// Folder with a tab; the round plus badge at the bottom right is the accent.
+fn paint_folder_plus(painter: &Painter, center: Pos2, line: Stroke, accent: Color32, behind: Color32) {
+    let at = |x: f32, y: f32| center + vec2(x, y);
+    let outline = [at(-6.5, -5.5), at(-2.0, -5.5), at(-0.4, -3.9), at(6.5, -3.9), at(6.5, 5.5), at(-6.5, 5.5)];
+    stroke_path(painter, &round_corners(&outline, CORNER, true), true, line);
+    plus_badge(painter, at(4.0, 3.5), accent, behind);
+}
+
+/// Four corners of a square, pointing out; the top right one is the accent.
+fn paint_full_screen(painter: &Painter, center: Pos2, line: Stroke, detail: Stroke) {
+    let at = |x: f32, y: f32| center + vec2(x, y);
+    for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+        let stroke = if x > 0.0 && y < 0.0 { detail } else { line };
+        let corner = [at(6.0 * x, 2.0 * y), at(6.0 * x, 5.5 * y), at(2.5 * x, 5.5 * y)];
+        stroke_path(painter, &corner, false, stroke);
+    }
 }
 
 /// A window; the `>_` prompt inside is the accent.

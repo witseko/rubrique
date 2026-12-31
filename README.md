@@ -8,6 +8,9 @@ two agents' suggestions side by side and choose what to keep.
 
 <img src="docs/screenshots/ai.png" alt="Claude Code and Codex suggest edits to a survey handoff. The Compare screen shows both versions and the result." width="880">
 
+Watch the [video tutorials](https://www.youtube.com/playlist?list=PLC-VfxkED4aA):
+short narrated tours of editing, Git, agents and OpenRig teams.
+
 ## Install
 
 Download a package from the [latest release](https://github.com/witseko/rubrique/releases/latest).
@@ -42,7 +45,8 @@ the libraries listed under [Build](#build) first.
   tables, footnotes, code blocks, figures and admonitions such as
   `.. note::`. Switch to Source to edit it.
 - **PDF and Word.** Open a PDF to browse its pages, or a DOC or DOCX to
-  read its text. On Linux, install `antiword` for legacy DOC previews.
+  read its text. On Linux, install `poppler-utils` for PDF previews and
+  `antiword` for legacy DOC previews.
 - **PowerPoint, OpenDocument Text and Rich Text.** Browse the text from
   each PPTX slide or read the body text of ODT and RTF documents.
   Use **Open in default app** to see the full layout or edit the file.
@@ -62,6 +66,9 @@ the libraries listed under [Build](#build) first.
 - Record a voice memo (`Cmd+Shift+R`) and transcribe it locally with
   whisper.cpp, or drop images and audio onto the page. Attachments work
   in local, unencrypted Markdown and HTML files.
+- To record a voice note on a passage, select text in a Markdown block,
+  choose **Add note** (`Cmd+Shift+M`), then **Record voice note**. Stop the
+  recording, play it from the Notes panel, and save the file to keep it.
 - Press `Cmd+N` for a scratch file or `Cmd+Shift+N` for an encrypted
   one. The lock button in the status bar lets you change a scratch's
   encryption later. The signed macOS release can unlock scratches with
@@ -75,6 +82,11 @@ the libraries listed under [Build](#build) first.
 - Keep several folders in one explorer. Right-click a folder to create a
   file, folder or terminal. Double-click a file, folder or tab to rename
   it, or right-click to delete it.
+- Right-click a local regular file and choose Copy File, then paste it in Finder
+  or a Linux file manager that accepts `text/uri-list` for file copies.
+  GNOME Files on Ubuntu 22.04 requires a different clipboard format.
+  Wayland sessions need a compositor with clipboard data control or a
+  working XWayland clipboard bridge.
 - Use the Files header to collapse the tree or restore the folders you had open.
   Right-click a folder to expand or collapse everything inside it.
 - Choose File > Clone repository, paste an HTTPS or SSH address and pick
@@ -82,7 +94,9 @@ the libraries listed under [Build](#build) first.
   its README if it has one.
 - Click the branch in the status bar to switch or create branches, pull
   fast-forward updates, stash or restore changes, or commit all changes
-  including new files.
+  including new files. Git runs only in repositories you trust: click
+  "Not trusted" to trust one. Repositories you clone in Rubrique are
+  trusted already.
 - Tabs keep unsaved changes, cursor and undo. Close one with "Keep for
   later" and its edits come back when you open the file again.
 - Rubrique saves the text you typed. If another program changes a file
@@ -95,8 +109,27 @@ the libraries listed under [Build](#build) first.
 - Open tmux sessions as tabs. The explorer shows whether an agent is
   working, idle or waiting for you, and lists Claude Code and Codex
   sessions you can resume. A `.tmux` file opens a terminal in its folder.
+  The Terminals list groups sessions by explorer folder. OpenRig seats,
+  on this computer and on remote rigs, have their own OpenRig section,
+  grouped by rig and pod; right-click a seat to send it a step, copy its
+  attach command, open it in the Terminal app, change its setup or stop it.
+  Click + next to a rig to add a seat with its provider, model, reasoning
+  effort, permissions, working folder and first instructions.
 - To hand a task to a terminal's agent, write a line such as
   `@tmux-qa: check this` in your document, then select Send.
+- Send a Markdown step to an existing OpenRig team, on this computer or on
+  another computer over SSH (turn on Settings > OpenRig > Use OpenRig first). Select the step, open Tasks, click **Send to
+  OpenRig**, choose a rig (or **Add remote rig...** with an SSH host name),
+  and choose a seat. Settings > OpenRig also lists remote rigs, with a
+  Check button that shows their seats or what is missing. Open Tasks in
+  the same file later to check the queue status and read the result.
+- Edit an OpenRig team as a form. With Use OpenRig on, a rig spec
+  (`rig.yaml`) opens with its pods, seats, links and team settings; click
+  a seat to edit it, and switch to Source for the YAML. Saves keep your
+  comments and the fields the form does not show. Validate and Launch run
+  `rig`, which must be installed; Launch shows what it would start and
+  waits for you to confirm. The plus button in the Explorer's OpenRig
+  section creates a new team in `~/.openrig/specs`.
 - Tabs take their group and color from their explorer folder. Drag tabs
   or groups to reorder them. To list tabs vertically, choose Settings >
   Appearance > Tabs > In the explorer and switch between Files and Tabs.
@@ -106,6 +139,10 @@ the libraries listed under [Build](#build) first.
 Use Claude Code, Codex, Gemini CLI, Grok or a local model through the
 tools on your computer. Rubrique needs no API key. The first time you ask
 for an edit in a folder, Rubrique shows the command and asks you to run it.
+
+Codex is the default for Ask and notes, and for summaries and names. You can
+choose a tool for each in Settings → AI. Automatic summaries and name
+suggestions with Codex run only in folders where you allowed AI.
 
 - **Ask** (`Cmd+K`) about the selected passage or the whole file. Write
   a request or choose Shorter, Fix grammar, Table, Translate or Explain.
@@ -120,11 +157,11 @@ for an edit in a folder, Rubrique shows the command and asks you to run it.
 
 ### Appearance
 
-<img src="docs/screenshots/themes.png" alt="The Tidepool survey field guide in Rubrique's Light, Indigo, Sepia, Midnight and High contrast themes" width="880">
+<img src="docs/screenshots/themes.png" alt="The Tidepool survey field guide in Rubrique's Light, Luminous, Sepia, Midnight and High contrast themes" width="880">
 
-Five themes (Indigo is the default dark one), or follow the system, or [add your own](themes/). Code in Python,
-JavaScript, TypeScript, React (JSX and TSX), Angular templates, HTML, Rust, JSON, XML and YAML is colored with the
-theme's colors or VS Code's (Settings → Appearance → Code colors). Highlight IP addresses, UUIDs,
+Five themes (Luminous is the default dark one), or follow the system, or [add your own](themes/). Code in Python,
+JavaScript, TypeScript, React (JSX and TSX), Angular templates, HTML, Rust, shell, SQL, JSON, XML and YAML is colored with the
+theme's colors or VS Code's (Settings → Appearance → Code colors). Highlight file paths, links, IP addresses, UUIDs,
 hashes, numbers and your own patterns in plain text and Markdown (Settings → Highlights).
 Toggle those highlights with `Cmd+Shift+H`. Text size, line numbers and other options are in
 Settings → Accessibility.
@@ -162,6 +199,7 @@ Settings → Accessibility.
 | Cmd+Shift+C | Copy the open file's path |
 | Cmd+Shift+O | Open the heading list |
 | Cmd+Shift+H | Toggle text highlights |
+| Cmd+Shift+Enter | Terminal full screen, or leave it |
 | Cmd+G / Cmd+Shift+G | Next / previous match |
 | Cmd+Alt+F (Ctrl+H on Linux) | Find and replace |
 | Alt+Up / Alt+Down | Move lines |
@@ -185,11 +223,12 @@ installed; Settings → Terminals offers the install command.
 
 | Program | Used for |
 | --- | --- |
-| `claude`, `codex`, `gemini`, `grok` | Ask, Compare, Notes |
+| `claude`, `codex`, `gemini`, `grok` | Ask, Compare, Notes, summaries, file names |
 | `ollama` (or configure `llama-cli`) | Local requests, summaries and file names |
 | `whisper-cli` | Transcribing memos |
 | `helm` | Helm charts |
 | `tmux` | Terminals |
+| `rig` | OpenRig task handoff and status in the Tasks panel; checking and launching teams |
 
 Gemini CLI runs in plan mode. Trust the working folder in Gemini before
 using it in Rubrique.
@@ -221,11 +260,25 @@ crates.io. Steps in
 
 ### Read aloud
 
+The macOS and Linux packages include the offline speech helper. If you
+installed Rubrique with Cargo, run the following command from a matching
+source checkout to install the helper beside Rubrique.
+
+```sh
+cargo install --locked --path phonon
+```
+
+For a local development build, use
+`cargo build --locked --manifest-path phonon/Cargo.toml --target-dir target`
+with the same build profile as Rubrique.
+
 Open **Settings → Read aloud** and click **Download model (65 MB)** once.
 Rubrique verifies the English Phonon checkpoint and stores it locally.
 Then select up to 400 characters in the editor or preview and click
 **Read aloud** in the status bar. **Stop reading** cancels generation or
-playback. Playback works offline.
+playback. Playback works offline. The selection goes to the local helper
+through a pipe. Read aloud is unavailable for encrypted documents, during
+merges and while editing a preview block.
 
 On Linux, the model download uses `curl` and system CA certificates.
 The Debian package installs these dependencies. If you use the tarball or

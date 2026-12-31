@@ -11,14 +11,14 @@ use eframe::egui::cache::{ComputerMut, FrameCache};
 use super::blocks::{Block, ColumnAlign, List, Table, parse_blocks};
 use super::front_matter_view::{CardSizes, render_front_matter};
 use super::inlines::{HtmlStyle, ImageSize, Inline, Script, is_openable_url, parse_inlines};
-use super::local_links::{bundle_root, link_target};
+use super::local_links::{bundle_root, inside, link_target, preview_root};
 use super::preview_find::{self, Match};
 use super::preview_highlights;
 use super::table_edit::TableCell;
 use crate::document::highlighting::{HighlightStyle, Syntax, highlighted};
 use crate::media::{MAX_IMAGE_BYTES, MediaKind, image_uri, is_image_path, media_kind_of_url};
 use crate::theme::palette::Rgb;
-use crate::theme::style::page_fill;
+use crate::theme::style::{bold_family, page_fill};
 
 /// Sizes and spacing for one place Markdown is drawn.
 struct Look {
@@ -40,12 +40,12 @@ struct Look {
 
 /// The preview of the open file, at 100% zoom.
 const PAGE: Look = Look {
-    heading_sizes: [32.0, 26.0, 21.0, 18.0, 16.0, 16.0],
+    heading_sizes: [28.0, 22.0, 18.0, 16.0, 15.0, 15.0],
     heading_gaps: [28.0, 24.0, 18.0, 14.0, 14.0, 14.0],
     ruled_level: 2,
     rule_gap: 8.0,
-    body_size: 16.0,
-    body_line_height: 26.0,
+    body_size: 15.0,
+    body_line_height: 24.0,
     block_gap: 12.0,
     file_tools: true,
 };
@@ -74,7 +74,8 @@ pub fn set_page_zoom(zoom: f32) {
     PAGE_ZOOM.store(zoom.to_bits(), Ordering::Relaxed);
 }
 
-fn page_zoom() -> f32 {
+/// Zoom of the page's text in the preview (1.0 is 100%).
+pub fn page_zoom() -> f32 {
     f32::from_bits(PAGE_ZOOM.load(Ordering::Relaxed))
 }
 
@@ -91,11 +92,11 @@ fn read_only_page_look() -> Look {
 
 /// Smaller and tighter, for AI answers.
 const COMPACT: Look = Look {
-    heading_sizes: [19.0, 17.0, 15.5, 14.5, 14.0, 14.0],
+    heading_sizes: [18.0, 16.0, 15.0, 14.0, 13.0, 13.0],
     heading_gaps: [14.0, 12.0, 10.0, 8.0, 8.0, 8.0],
     ruled_level: 1,
     rule_gap: 4.0,
-    body_size: 14.0,
+    body_size: 13.0,
     body_line_height: 20.0,
     block_gap: 8.0,
     file_tools: false,
@@ -419,7 +420,7 @@ fn code_action_id() -> egui::Id {
 fn render_code(ui: &mut Ui, look: &Look, info: &str, code: &str) {
     let visuals = ui.visuals();
     let frame = egui::Frame::new()
-        .fill(visuals.code_bg_color)
+        .fill(visuals.code.bg_color)
         .stroke(visuals.widgets.noninteractive.bg_stroke)
         .corner_radius(CODE_RADIUS)
         .inner_margin(Margin { top: CODE_HEADER_TOP, ..Margin::symmetric(CODE_MARGIN.0, CODE_MARGIN.1) });
@@ -1137,14 +1138,22 @@ fn code_label(ui: &mut Ui, text: egui::WidgetText, style: &TextStyle, scroll: Op
 }
 
 /// How far a code span's baseline sits above the body text's when both are
-/// centered in a row, rounded to whole pixels so the text stays sharp.
+/// centered in a row as tall as a body line, rounded to whole pixels so the
+/// text stays sharp. Measured from laid-out text, so egui's own rounding of
+/// each glyph's position is part of it.
 fn code_baseline_drop(ui: &Ui, style: &TextStyle) -> f32 {
-    let centered_baseline = |font_id: egui::FontId| {
-        let galley = ui.fonts_mut(|fonts| fonts.layout_no_wrap("x".to_owned(), font_id, Color32::PLACEHOLDER));
-        galley.rows[0].row.glyphs.first().map_or(0.0, |glyph| glyph.font_ascent - glyph.font_height / 2.0)
+    let centered_baseline = |font_id: egui::FontId, line_height: Option<f32>| {
+        let mut job = egui::text::LayoutJob::single_section(
+            "x".to_owned(),
+            egui::TextFormat { font_id, line_height, ..Default::default() },
+        );
+        job.wrap.max_width = f32::INFINITY;
+        let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+        let top = (style.line_height - galley.size().y) / 2.0;
+        galley.rows[0].row.glyphs.first().map_or(0.0, |glyph| top + glyph.pos.y)
     };
-    let drop = centered_baseline(egui::FontId::proportional(style.size))
-        - centered_baseline(egui::FontId::monospace(style.size * INLINE_CODE_SCALE));
+    let drop = centered_baseline(egui::FontId::proportional(style.size), Some(style.line_height))
+        - centered_baseline(egui::FontId::monospace(style.size * INLINE_CODE_SCALE), None);
     let pixels_per_point = ui.pixels_per_point();
     (drop * pixels_per_point).round() / pixels_per_point
 }
@@ -1171,7 +1180,7 @@ fn span_rich_text(text: String, style: &TextStyle) -> RichText {
         rich = rich.underline();
     }
     if style.strong {
-        rich = rich.strong();
+        rich = rich.strong().family(bold_family());
     }
     if style.italic {
         rich = rich.italics();
@@ -1200,22 +1209,41 @@ fn image_folder_id() -> egui::Id {
     egui::Id::unique("rubrique-image-folder")
 }
 
+/// Set the explorer's root folders, which bound the files the preview's
+/// links and images may reach (see [`preview_root`]). Call each frame.
+pub fn set_explorer_folders(ctx: &egui::Context, folders: &[PathBuf]) {
+    ctx.data_mut(|data| data.insert_temp(explorer_folders_id(), folders.to_vec()));
+}
+
+fn explorer_folders_id() -> egui::Id {
+    egui::Id::unique("rubrique-explorer-folders")
+}
+
+/// The [`preview_root`] for a file in `folder`.
+fn cached_preview_root(ctx: &egui::Context, folder: &Path) -> PathBuf {
+    let explorer_folders = ctx.data(|data| data.get_temp::<Vec<PathBuf>>(explorer_folders_id())).unwrap_or_default();
+    preview_root(folder, &explorer_folders, cached_bundle_root(ctx, folder).as_deref())
+}
+
 /// The local file an image url points at: relative paths resolve against
 /// the open file's folder, `file://` and absolute paths are used as they
 /// are. Web and other addresses give `None`: the preview never loads
-/// anything from the network.
-fn local_media_path(ctx: &egui::Context, url: &str) -> Option<PathBuf> {
+/// anything from the network. The second value says whether the file is
+/// inside the open file's [`preview_root`], the only place the preview
+/// loads media from.
+fn local_media_path(ctx: &egui::Context, url: &str) -> Option<(PathBuf, bool)> {
     let path = url.split(['?', '#']).next().unwrap_or(url);
     let path = path.strip_prefix("file://").unwrap_or(path);
     if path.is_empty() || (path.contains(':') && !path.starts_with('/')) {
         return None;
     }
-    let path = Path::new(path);
-    if path.is_absolute() {
-        return Some(path.to_path_buf());
-    }
     let folder = ctx.data(|data| data.get_temp::<PathBuf>(image_folder_id()))?;
-    Some(folder.join(path))
+    let path = folder.join(path);
+    let root = cached_preview_root(ctx, &folder);
+    Some(match inside(&path, &root) {
+        Some(inside) => (inside, true),
+        None => (path, false),
+    })
 }
 
 /// Seconds a bundle root found by [`cached_bundle_root`] is trusted before
@@ -1229,11 +1257,12 @@ const BUNDLE_ROOT_CHECK_SECONDS: f64 = 2.0;
 pub(super) fn local_markdown_link(ctx: &egui::Context, url: &str, bundle_fallback: bool) -> Option<PathBuf> {
     let folder = ctx.data(|data| data.get_temp::<PathBuf>(image_folder_id()))?;
     let root = if url.starts_with('/') || bundle_fallback { cached_bundle_root(ctx, &folder) } else { None };
-    let target = link_target(url, &folder, root.as_deref())?;
+    let limit = cached_preview_root(ctx, &folder);
+    let target = link_target(url, &folder, root.as_deref(), &limit)?;
     if bundle_fallback
         && !url.starts_with('/')
         && !target.is_file()
-        && let Some(in_root) = link_target(&format!("/{url}"), &folder, root.as_deref())
+        && let Some(in_root) = link_target(&format!("/{url}"), &folder, root.as_deref(), &limit)
         && in_root.is_file()
     {
         return Some(in_root);
@@ -1339,7 +1368,7 @@ fn play_request_id() -> egui::Id {
 /// An image from a local file, as wide as the text column at most; a video
 /// as a card with Play. Web images and missing files show their alt text.
 fn render_image(ui: &mut Ui, alt: &str, url: &str, size: ImageSize, link: Option<&str>) {
-    let Some(path) = local_media_path(ui.ctx(), url) else {
+    let Some((path, in_root)) = local_media_path(ui.ctx(), url) else {
         image_fallback(
             ui,
             alt,
@@ -1347,6 +1376,10 @@ fn render_image(ui: &mut Ui, alt: &str, url: &str, size: ImageSize, link: Option
         );
         return;
     };
+    if !in_root {
+        image_fallback(ui, alt, &format!("{}\nOutside the folder that holds this note", path.display()));
+        return;
+    }
     if media_kind_of_url(url) == Some(MediaKind::Video) {
         video_card(ui, alt, &path);
         return;
@@ -1400,7 +1433,7 @@ fn image_fallback(ui: &mut Ui, alt: &str, why: &str) {
 fn video_card(ui: &mut Ui, alt: &str, path: &Path) {
     let visuals = ui.visuals();
     let frame = egui::Frame::new()
-        .fill(visuals.code_bg_color)
+        .fill(visuals.code.bg_color)
         .stroke(visuals.widgets.noninteractive.bg_stroke)
         .corner_radius(CODE_RADIUS)
         .inner_margin(Margin::symmetric(12, 8));
@@ -1521,6 +1554,21 @@ mod tests {
         parse_blocks, readable_color, split_long_words,
     };
     use crate::test_support::TempFolder;
+
+    #[test]
+    fn images_load_only_from_the_explorer_folder_that_holds_the_note() {
+        let ctx = egui::Context::default();
+        let notes = std::path::PathBuf::from("/home/a/notes");
+        super::set_explorer_folders(&ctx, std::slice::from_ref(&notes));
+        super::set_image_folder(&ctx, Some(notes.join("work")));
+        let media = |url| super::local_media_path(&ctx, url);
+        assert_eq!(media("../img/a.png"), Some((notes.join("img/a.png"), true)));
+        assert_eq!(media("/home/a/notes/img/a.png"), Some((notes.join("img/a.png"), true)));
+        assert_eq!(media("file:///home/a/notes/b.png"), Some((notes.join("b.png"), true)));
+        assert!(media("../../.ssh/id.png").is_some_and(|(_, in_root)| !in_root));
+        assert!(media("/etc/a.png").is_some_and(|(_, in_root)| !in_root));
+        assert_eq!(media("https://a.io/a.png"), None);
+    }
 
     #[test]
     fn only_regular_image_files_up_to_the_limit_are_loaded() {

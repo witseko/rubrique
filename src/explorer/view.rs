@@ -6,15 +6,19 @@ use eframe::egui::{self, Key, RichText, Ui};
 use egui::text::{CCursor, CCursorRange};
 
 use super::note_marks::NoteMarks;
+use super::openrig::{show_docked_openrig, show_openrig_section};
 use super::reorder::{ListDrag, draggable};
-use super::section::{paint_fold_arrow, section_header};
+use super::section::{ButtonRoom, paint_fold_arrow, section_header};
 use super::selection::{FileRows, FileSelection};
 use super::terminals::{show_docked_terminals, show_terminal_file, show_terminals_section};
 use crate::icons::{Icon, LOCK_MARK_SIZE, paint_icon, paint_lock_mark, small_icon_button, small_toggle_button};
+use crate::markdown::html::is_html_path;
+use crate::rst::is_rst_path;
 use crate::scratch::is_scratch;
 use crate::settings::explorer_filter::ExplorerFilter;
-use crate::settings::layout::LayoutSettings;
+use crate::settings::layout::{LayoutSettings, TabPosition};
 use crate::terminal::agent_sessions::SessionHistory;
+use crate::terminal::groups::TerminalGroup;
 use crate::terminal::is_terminal_path;
 use crate::terminal::monitor::TerminalRow;
 use crate::terminal::tmux::session_name_for_file;
@@ -34,14 +38,22 @@ pub enum ExplorerAction {
     OpenFile(PathBuf),
     /// Open a local folder in the system file manager.
     OpenInFileManager(PathBuf),
+    /// Show a Markdown, HTML or reStructuredText file in the system browser.
+    OpenInBrowser(PathBuf),
     /// Put this text on the clipboard.
     Copy(String),
+    /// Put this local file on the system clipboard as a file reference.
+    CopyFile(PathBuf),
     /// Re-read the folders from disk.
     Refresh,
+    /// Fold the explorer to a thin strip.
+    HideExplorer,
     /// Take this root folder out of the explorer.
     RemoveRoot(PathBuf),
     /// Ask the system for a folder to add as a root.
     AddFolder,
+    /// Ask the system for files to open.
+    ChooseFiles,
     /// Show the "Open path" dialog, to open a file or folder by its path.
     OpenPath,
     /// Show the "Clone repository" dialog, to clone a git repository and add it.
@@ -81,9 +93,37 @@ pub enum ExplorerAction {
     /// A root folder was dragged: move root `from` to go before root `to`
     /// (the root count for the end).
     MoveRoot { from: usize, to: usize },
-    /// A terminal was dragged: move row `from` of the Terminals list to go
-    /// before row `to` (the row count for the end).
-    MoveTerminal { from: usize, to: usize },
+    /// Fold or unfold this group of the Terminals list (its key).
+    ToggleTerminalGroup(String),
+    /// A terminal was dragged inside its group: move session `name` to go
+    /// before session `anchor`, or after it when `after` is true (a drop at
+    /// the end of the group).
+    MoveTerminal { name: String, anchor: String, after: bool },
+    /// Something from an `OpenRig` seat's menu, for the seat's session.
+    Seat(String, SeatCommand),
+    /// Open the "Add seat" dialog for the rig of these seats (session names).
+    AddSeat { seats: Vec<String> },
+    /// Open Settings at the remote `OpenRig` rigs.
+    OpenRigSettings,
+    /// Show the `OpenRig` "New team" dialog.
+    NewOpenRigTeam,
+}
+
+/// The items of an `OpenRig` seat's menu in the Terminals list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SeatCommand {
+    /// Open Send to `OpenRig` for the open document, with this seat chosen.
+    SendStep,
+    /// Copy the seat's `OpenRig` address (`seat@rig`).
+    CopyAddress,
+    /// Copy the shell command that attaches to the seat's tmux session.
+    CopyAttach,
+    /// Attach to the seat in the system's terminal app.
+    OpenInTerminalApp,
+    /// Open the "Seat setup" dialog: model, effort, permissions, folder.
+    Setup,
+    /// Ask, then end the seat's tmux session.
+    Stop,
 }
 
 /// What "New" in a folder's menu creates.
@@ -203,11 +243,12 @@ fn hovered_id() -> egui::Id {
 
 /// Read-only facts the tree needs while drawing.
 #[derive(Clone, Copy, Debug)]
+#[expect(clippy::struct_excessive_bools, reason = "independent facts about what the explorer may show")]
 pub struct TreeContext<'a> {
     /// Root folder of the entry being drawn, for "Copy relative path".
     pub root: &'a Path,
-    /// More than one root is shown, so a root may be removed.
-    pub can_remove_roots: bool,
+    /// More than one root is shown, so roots get colors and can be dragged.
+    pub several_roots: bool,
     /// Which files the tree hides.
     pub filter: ExplorerFilter,
     /// File shown in the editor, highlighted in the tree.
@@ -222,6 +263,16 @@ pub struct TreeContext<'a> {
     /// The tmux sessions and their status; `None` when tmux is not
     /// installed (no Terminals list then).
     pub terminals: Option<&'a [TerminalRow]>,
+    /// The groups of the Terminals list, by indexes into `terminals`.
+    pub terminal_groups: &'a [TerminalGroup],
+    /// The rigs of the `OpenRig` list with their pods, by indexes into `terminals`.
+    pub rig_groups: &'a [TerminalGroup],
+    /// Remote rigs were added, so the `OpenRig` section shows even without seats.
+    pub remote_rigs: bool,
+    /// `OpenRig` is turned on: seats get their own section and menu.
+    pub openrig: bool,
+    /// The keys of the folded groups of the Terminals list.
+    pub folded_terminal_groups: &'a [String],
     /// The session shown in the active tab, highlighted in the list.
     pub open_terminal: Option<&'a str>,
     /// The entry "Show in files" pointed at, highlighted until the next
@@ -265,17 +316,28 @@ pub fn show_explorer(
     let mut action = None;
     let files_open = !layout.files_collapsed;
     let mut files = FileRows::new(ui, selection, context.open_file);
-    // With Files open, Terminals is a panel docked at the bottom (drawn
-    // first so it claims its height); with Files folded it follows the
-    // Files header and gets the rest of the height.
-    if files_open {
-        show_docked_terminals(ui, context, &mut layout.terminals_collapsed, edits.session, &mut action);
+    // OpenRig is a panel docked at the very bottom. With Files open,
+    // Terminals is a panel docked above it (each drawn before the space
+    // above it, so it claims its height); with Files folded Terminals
+    // follows the Files header and gets the rest of the height. With Files
+    // and Terminals both folded, OpenRig follows their headers instead.
+    let openrig_fills = !files_open && layout.terminals_collapsed;
+    if !openrig_fills {
+        show_docked_openrig(ui, context, layout, edits.session, &mut action);
     }
-    if files_header(ui, roots, context, files_open, filter, &mut action) {
+    if files_open {
+        show_docked_terminals(ui, context, layout, edits.session, &mut action);
+    }
+    // With the tabs in the explorer, the Files | Tabs switch above has the hide button.
+    let hide_button = layout.tab_position == TabPosition::Top;
+    if files_header(ui, roots, context, files_open, hide_button, filter, &mut action) {
         layout.files_collapsed = files_open;
     }
     if !files_open {
-        show_terminals_section(ui, context, &mut layout.terminals_collapsed, edits.session, &mut action);
+        show_terminals_section(ui, context, layout, edits.session, &mut action);
+        if openrig_fills {
+            show_openrig_section(ui, context, layout, edits.session, &mut action);
+        }
         return action;
     }
     // The filter button in the header may have just changed the filter.
@@ -291,7 +353,7 @@ pub fn show_explorer(
         let mut drag = ListDrag::default();
         for (index, root) in roots.iter_mut().enumerate() {
             let root_path = root.path.clone();
-            let root_color = context.can_remove_roots.then(|| group_color(index));
+            let root_color = context.several_roots.then(|| group_color(index));
             let context = TreeContext { root: &root_path, root_color, ..context };
             let top = ui.cursor().top();
             let row = show_root(ui, root, &context, edits, &mut files, &mut action);
@@ -300,6 +362,9 @@ pub fn show_explorer(
         if let Some((from, to)) = drag.finish(ui) {
             action = Some(ExplorerAction::MoveRoot { from, to });
         }
+        // Room below the last row, so the sideways scroll bar does not sit
+        // over it when the tree is scrolled to the bottom.
+        ui.add_space(TREE_BOTTOM_SPACE);
         files.update(ui);
     });
     if let Some(ExplorerAction::Delete(paths) | ExplorerAction::MoveFiles(paths)) = &mut action
@@ -310,13 +375,15 @@ pub fn show_explorer(
     action.or_else(|| files.keyboard_delete(ui).map(ExplorerAction::Delete))
 }
 
-/// The "FILES" header with the folder buttons, the Markdown filter and the
-/// collapse / expand all button. Returns true when the title was clicked.
+/// The "FILES" header with the folder buttons, the Markdown filter, the
+/// collapse / expand all button and, when `hide_button`, the button that
+/// hides the explorer. Returns true when the title was clicked.
 fn files_header(
     ui: &mut Ui,
     roots: &mut [FsNode],
     context: &TreeContext,
     expanded: bool,
+    hide_button: bool,
     filter: &mut ExplorerFilter,
     action: &mut Option<ExplorerAction>,
 ) -> bool {
@@ -325,8 +392,15 @@ fn files_header(
         "FILES",
         expanded,
         |_| {},
-        |ui| {
+        |ui, room| {
             // Right to left: the last button added sits furthest left.
+            if hide_button && hide_explorer_button(ui).clicked() {
+                *action = Some(ExplorerAction::HideExplorer);
+            }
+            if room == ButtonRoom::Menu {
+                files_menu(ui, roots, context.remote_enabled, HEADER_BUTTON_SIZE, filter, action);
+                return;
+            }
             if small_icon_button(ui, Icon::Refresh, HEADER_BUTTON_SIZE, "Refresh", "Re-read all folders from disk")
                 .clicked()
             {
@@ -353,12 +427,16 @@ fn files_header(
             {
                 *action = Some(ExplorerAction::AddRemoteFolder);
             }
-            let folder_tip = "Add a folder to the explorer (right click to type a path or clone a repository)";
+            let folder_tip =
+                "Add a folder to the explorer (right click to open a file, type a path or clone a repository)";
             let folder = small_icon_button(ui, Icon::FolderPlus, HEADER_BUTTON_SIZE, "Add folder", folder_tip);
             if folder.clicked() {
                 *action = Some(ExplorerAction::AddFolder);
             }
             folder.context_menu(|ui| {
+                if ui.button("Open file...").clicked() {
+                    *action = Some(ExplorerAction::ChooseFiles);
+                }
                 if ui.button("Open path... (Cmd+O)").clicked() {
                     *action = Some(ExplorerAction::OpenPath);
                 }
@@ -369,6 +447,86 @@ fn files_header(
             fold_all_button(ui, roots);
         },
     )
+    .title
+}
+
+/// The button that folds the explorer to a thin strip.
+pub fn hide_explorer_button(ui: &mut Ui) -> egui::Response {
+    small_icon_button(ui, Icon::Explorer, HEADER_BUTTON_SIZE, "Hide explorer", "Hide the explorer")
+}
+
+/// The one button the Files header shows when its row of buttons does not
+/// fit: a menu with the same commands by name. It looks pressed while a
+/// filter hides files, as the funnel does in the row. The strip of a hidden
+/// explorer shows it too. `size` is the button's width and height.
+pub fn files_menu(
+    ui: &mut Ui,
+    roots: &mut [FsNode],
+    remote_enabled: bool,
+    size: f32,
+    filter: &mut ExplorerFilter,
+    action: &mut Option<ExplorerAction>,
+) {
+    let mut filtered = filter.any();
+    let tip = if filtered {
+        "Folder, scratch, filter and refresh commands. Some files are hidden by the filter"
+    } else {
+        "Folder, scratch, filter and refresh commands"
+    };
+    // The click is read from the response below, to open the menu; the
+    // flipped flag is not used.
+    let button = small_toggle_button(ui, Icon::Menu, size, "Files menu", tip, &mut filtered);
+    egui::Popup::menu(&button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+        fold_all_item(ui, roots);
+        let mut folders = vec![
+            ("Add folder...", ExplorerAction::AddFolder),
+            ("Open file...", ExplorerAction::ChooseFiles),
+            ("Open path... (Cmd+O)", ExplorerAction::OpenPath),
+            ("Clone repository...", ExplorerAction::CloneRepository),
+        ];
+        if remote_enabled {
+            folders.push(("Add remote folder (SSH)...", ExplorerAction::AddRemoteFolder));
+        }
+        menu_commands(ui, folders, action);
+        ui.separator();
+        let scratches = vec![
+            ("New scratch (Cmd+N)", ExplorerAction::NewScratch { encrypted: None }),
+            ("New plain scratch", ExplorerAction::NewScratch { encrypted: Some(false) }),
+            ("New encrypted scratch (Cmd+Shift+N)", ExplorerAction::NewScratch { encrypted: Some(true) }),
+        ];
+        menu_commands(ui, scratches, action);
+        ui.separator();
+        filter_boxes(ui, filter);
+        ui.separator();
+        menu_commands(ui, vec![("Refresh", ExplorerAction::Refresh)], action);
+    });
+}
+
+/// One menu item per command; a click reports the command and closes the menu.
+fn menu_commands(ui: &mut Ui, commands: Vec<(&str, ExplorerAction)>, action: &mut Option<ExplorerAction>) {
+    for (label, command) in commands {
+        if ui.button(label).clicked() {
+            *action = Some(command);
+            ui.close();
+        }
+    }
+}
+
+/// The menu item that does what [`fold_all_button`] does, with a line under it.
+fn fold_all_item(ui: &mut Ui, roots: &mut [FsNode]) {
+    if roots.is_empty() {
+        return;
+    }
+    if roots.iter().any(|root| root.expanded) {
+        if ui.button("Collapse all folders").clicked() {
+            roots.iter_mut().for_each(FsNode::collapse_all);
+            ui.close();
+        }
+    } else if ui.button("Expand all folders opened before").clicked() {
+        roots.iter_mut().for_each(FsNode::expand_loaded);
+        ui.close();
+    }
+    ui.separator();
 }
 
 /// The header button that folds every folder while any root is open, and
@@ -404,11 +562,16 @@ fn filter_button(ui: &mut Ui, filter: &mut ExplorerFilter) {
     // The click is read from the response below, to open the menu; the
     // flipped flag is not used.
     let button = small_toggle_button(ui, Icon::Filter, HEADER_BUTTON_SIZE, "Filter files", tip, &mut active);
-    egui::Popup::menu(&button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-        ui.checkbox(&mut filter.markdown_only, "Markdown files only");
-        ui.checkbox(&mut filter.unsaved_only, "Unsaved edits only");
-        ui.checkbox(&mut filter.show_closed_terminals, "Show closed terminals");
-    });
+    egui::Popup::menu(&button)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| filter_boxes(ui, filter));
+}
+
+/// One box per filter of the explorer.
+fn filter_boxes(ui: &mut Ui, filter: &mut ExplorerFilter) {
+    ui.checkbox(&mut filter.markdown_only, "Markdown files only");
+    ui.checkbox(&mut filter.unsaved_only, "Unsaved edits only");
+    ui.checkbox(&mut filter.show_closed_terminals, "Show closed terminals");
 }
 
 /// True when the filter lets `file` into the tree. Unsaved edits narrow
@@ -487,7 +650,7 @@ fn show_root(
 ) -> egui::Response {
     let label = RichText::new(format!("{ICON_GAP}{}", root.name)).strong();
     let mut response = tree_row(ui, is_revealed(context, &root.path), label);
-    if context.can_remove_roots {
+    if context.several_roots {
         response = draggable(&response);
     }
     let response = response.on_hover_text(absolute_path_text(&root.path));
@@ -635,7 +798,7 @@ fn show_file(
     if response.hovered() {
         set_hovered(ui, HoveredFile { path: file.path.clone(), rect: response.rect });
     }
-    file_menu(&response, &file.path, context, None, files, action);
+    file_menu(&response, file, context, None, files, action);
 }
 
 /// Modified clicks change the selection. Plain clicks open or rename the file.
@@ -799,7 +962,9 @@ const ROOT_BAR_WIDTH: f32 = 3.0;
 /// How far the bar stops short of the row's top and bottom.
 const ROOT_BAR_INSET: f32 = 4.0;
 /// Size of the buttons in a section header.
-pub(super) const HEADER_BUTTON_SIZE: f32 = 22.0;
+pub const HEADER_BUTTON_SIZE: f32 = 22.0;
+/// Empty space under the last row of the file tree, in points.
+const TREE_BOTTOM_SPACE: f32 = 32.0;
 /// Width of the note marker's icon box, in points.
 pub(super) const NOTE_MARK_SIZE: f32 = 14.0;
 /// Room after an encrypted file's name for its padlock (wide enough for
@@ -840,7 +1005,7 @@ fn paint_file_lock(ui: &Ui, response: &egui::Response) {
 /// Paint a bar of a root's color on the left edge of its row: the counterpart
 /// of the colored line on top of its tabs. A bar rather than a dot after the
 /// name, so the folder color is never mistaken for the unsaved bullet.
-fn paint_root_bar(ui: &Ui, response: &egui::Response, color: egui::Color32) {
+pub(super) fn paint_root_bar(ui: &Ui, response: &egui::Response, color: egui::Color32) {
     let row = response.rect;
     let bar = egui::Rect::from_min_max(
         egui::pos2(row.left(), row.top() + ROOT_BAR_INSET),
@@ -878,10 +1043,7 @@ fn root_menu(
         open_in_file_manager_item(ui, path, action);
         copy_items(ui, path, context, action);
         ui.separator();
-        let remove = ui
-            .add_enabled(context.can_remove_roots, egui::Button::new("Remove from explorer"))
-            .on_hover_text("Hide this folder here; nothing on disk changes")
-            .on_disabled_hover_text("The explorer needs at least one folder");
+        let remove = ui.button("Remove from explorer").on_hover_text("Hide this folder here; nothing on disk changes");
         if remove.clicked() {
             *action = Some(ExplorerAction::RemoveRoot(path.to_path_buf()));
             ui.close();
@@ -892,12 +1054,13 @@ fn root_menu(
 /// Right-click menu for a file, with "Exit terminal" when it is a .tmux file.
 pub(super) fn file_menu(
     response: &egui::Response,
-    path: &Path,
+    file: &FsNode,
     context: &TreeContext,
     exit: Option<(&str, bool)>,
     files: &FileRows,
     action: &mut Option<ExplorerAction>,
 ) {
+    let path = file.path.as_path();
     response.context_menu(|ui| {
         let count = files.target_count(path);
         let single_file = count == 1;
@@ -913,6 +1076,8 @@ pub(super) fn file_menu(
                 }
                 ui.separator();
             }
+            open_in_browser_item(ui, path, action);
+            copy_file_item(ui, file, action);
             copy_items(ui, path, context, action);
             ui.separator();
             if encryption_item(ui, path, context, action) {
@@ -996,6 +1161,19 @@ fn folder_menu(
     });
 }
 
+/// Offer to show a Markdown, HTML or reStructuredText file in the system
+/// browser; nothing for other files.
+fn open_in_browser_item(ui: &mut Ui, path: &Path, action: &mut Option<ExplorerAction>) {
+    if !(is_markdown_path(path) || is_html_path(path) || is_rst_path(path)) {
+        return;
+    }
+    let item = ui.button("Open in Browser").on_hover_text("Show the page in the default web browser");
+    if item.clicked() {
+        *action = Some(ExplorerAction::OpenInBrowser(path.to_path_buf()));
+        ui.close();
+    }
+}
+
 /// Offer to open a local folder in the system file manager.
 fn open_in_file_manager_item(ui: &mut Ui, path: &Path, action: &mut Option<ExplorerAction>) {
     if crate::remote::is_mirror(path) {
@@ -1035,6 +1213,23 @@ fn new_menu(ui: &mut Ui, folder: &Path, context: &TreeContext, action: &mut Opti
         }
     });
     true
+}
+
+/// Offer to copy a local file for pasting in a file manager.
+fn copy_file_item(ui: &mut Ui, file: &FsNode, action: &mut Option<ExplorerAction>) {
+    if crate::remote::is_mirror(&file.path) {
+        return;
+    }
+    let disabled_tip =
+        if file.is_symlink { "Copy File is unavailable for symbolic links" } else { "Select a single file" };
+    let copy = ui
+        .add_enabled(!file.is_symlink, egui::Button::new("Copy File"))
+        .on_hover_text("Paste a copy in your file manager")
+        .on_disabled_hover_text(disabled_tip);
+    if copy.clicked() {
+        *action = Some(ExplorerAction::CopyFile(file.path.clone()));
+        ui.close();
+    }
 }
 
 /// "Copy absolute path", "Copy relative path" and "Copy name".
@@ -1094,6 +1289,7 @@ mod tests {
         positions: [egui::Pos2; 4],
         folder_position: egui::Pos2,
         hide_middle: bool,
+        symlink_row: Option<usize>,
         highlighted: Vec<PathBuf>,
         editor: String,
         dialog_open: bool,
@@ -1112,13 +1308,18 @@ mod tests {
                     let mut files = FileRows::new(ui, &mut self.selection, open);
                     let context = super::TreeContext {
                         root: Path::new("."),
-                        can_remove_roots: false,
+                        several_roots: false,
                         filter: super::ExplorerFilter::default(),
                         open_file: open,
                         dirty_files: &[],
                         note_marks: None,
                         remote_enabled: false,
                         terminals: None,
+                        terminal_groups: &[],
+                        rig_groups: &[],
+                        remote_rigs: false,
+                        openrig: false,
+                        folded_terminal_groups: &[],
                         open_terminal: None,
                         revealed: None,
                         root_color: None,
@@ -1146,7 +1347,16 @@ mod tests {
                             .inner;
                         self.positions[index] = row.inner.rect.center();
                         file_click(&row.inner, path, &mut files, &mut action);
-                        super::file_menu(&row.inner, path, &context, None, &files, &mut action);
+                        let file = super::FsNode {
+                            path: path.to_path_buf(),
+                            name: (*name).to_owned(),
+                            kind: super::NodeKind::File,
+                            is_symlink: self.symlink_row == Some(index),
+                            expanded: false,
+                            children: super::Children::NotLoaded,
+                            encrypted: false,
+                        };
+                        super::file_menu(&row.inner, &file, &context, None, &files, &mut action);
                     }
                     files.update(ui);
                     action = action.take().or_else(|| files.keyboard_delete(ui).map(ExplorerAction::Delete));
@@ -1219,8 +1429,15 @@ mod tests {
     }
 
     #[test]
+    fn file_menu_disables_copy_file_for_a_symlink() {
+        let mut tree = FileTree { symlink_row: Some(0), ..FileTree::default() };
+        tree.frame(Vec::new());
+        assert!(tree.click_menu_item(0, "Copy File").is_none());
+    }
+
+    #[test]
     fn file_menu_disables_single_file_actions_on_a_selection() {
-        for item in ["Copy absolute path", "Copy relative path", "Copy name", "Rename…"] {
+        for item in ["Copy File", "Copy absolute path", "Copy relative path", "Copy name", "Rename…"] {
             let mut tree = FileTree::default();
             tree.frame(Vec::new());
             tree.click(0, Modifiers::NONE);
@@ -1233,6 +1450,9 @@ mod tests {
             tree.click(1, Modifiers::SHIFT);
             let action = tree.click_menu_item(2, item);
             match item {
+                "Copy File" => {
+                    assert!(matches!(action, Some(ExplorerAction::CopyFile(path)) if path == Path::new("three.md")));
+                }
                 "Rename…" => {
                     assert!(matches!(action, Some(ExplorerAction::Rename(path)) if path == Path::new("three.md")));
                 }
@@ -1435,5 +1655,120 @@ mod tests {
         assert!(!tree.dialog_open);
         tree.frame(Vec::new());
         assert_eq!(tree.highlighted, FILE_NAMES.map(PathBuf::from));
+    }
+
+    /// Draw the whole explorer with one terminal and two seats, sending
+    /// `events`, and return where the `OpenRig` section's header is.
+    fn explorer_frame(
+        ctx: &Context,
+        layout: &mut crate::settings::layout::LayoutSettings,
+        events: Vec<Event>,
+        time: f64,
+    ) -> Vec<(String, f32)> {
+        use crate::terminal::groups::group_terminals;
+        use crate::terminal::monitor::TerminalRow;
+        use crate::terminal::status::TerminalStatus;
+        use crate::terminal::tmux::SessionInfo;
+        let row = |name: &str| TerminalRow {
+            info: SessionInfo {
+                name: name.to_string(),
+                created: 0,
+                last_output: 0,
+                command: "zsh".to_string(),
+                folder: PathBuf::from("/work"),
+            },
+            status: TerminalStatus::Shell,
+        };
+        let rows = [row("build"), row("dev-impl@demo"), row("lead@demo")];
+        let groups = group_terminals(&rows, &[], true);
+        let input = RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300.0, 800.0))),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let context = super::TreeContext {
+                    root: Path::new(""),
+                    several_roots: false,
+                    filter: super::ExplorerFilter::default(),
+                    open_file: None,
+                    dirty_files: &[],
+                    note_marks: None,
+                    remote_enabled: false,
+                    terminals: Some(&rows),
+                    terminal_groups: &groups.terminals,
+                    rig_groups: &groups.rigs,
+                    remote_rigs: false,
+                    openrig: true,
+                    folded_terminal_groups: &[],
+                    open_terminal: None,
+                    revealed: None,
+                    root_color: None,
+                    agent_history: None,
+                    expanded_terminals: &[],
+                    scratch_folder: None,
+                };
+                let mut filter = super::ExplorerFilter::default();
+                let (mut rename, mut new_entry, mut session) = (None, None, None);
+                let mut edits =
+                    super::ExplorerEdits { rename: &mut rename, new_entry: &mut new_entry, session: &mut session };
+                let mut selection = FileSelection::default();
+                super::show_explorer(ui, &mut [], layout, &mut filter, &context, &mut edits, &mut selection);
+            });
+        });
+        output.textures_delta.clear();
+        let mut texts = Vec::new();
+        for clipped in &output.shapes {
+            if let egui::Shape::Text(text) = &clipped.shape
+                && clipped.clip_rect.contains(text.pos)
+            {
+                texts.push((text.galley.text().to_string(), text.pos.y));
+            }
+        }
+        texts
+    }
+
+    /// Two quick clicks at `pos`, one frame each, starting at `time`.
+    fn double_click(ctx: &Context, layout: &mut crate::settings::layout::LayoutSettings, pos: egui::Pos2, time: f64) {
+        let button = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::default(),
+        };
+        let _ = explorer_frame(ctx, layout, vec![Event::PointerMoved(pos)], time);
+        for (step, pressed) in [(1.0, true), (2.0, false), (3.0, true), (4.0, false)] {
+            let _ = explorer_frame(ctx, layout, vec![button(pressed)], time + 0.05 * step);
+        }
+    }
+
+    /// With Terminals open, a double click in the empty space under the
+    /// `OpenRig` seats (at the very bottom of the explorer) gives `OpenRig`
+    /// the explorer.
+    #[test]
+    fn double_click_under_the_seats_focuses_openrig() {
+        for (files_collapsed, openrig_collapsed) in [(false, false), (true, false), (false, true), (true, true)] {
+            let ctx = Context::default();
+            let mut layout =
+                crate::settings::layout::LayoutSettings { files_collapsed, openrig_collapsed, ..Default::default() };
+            let _ = explorer_frame(&ctx, &mut layout, Vec::new(), 0.0);
+            // Folded, the section is only its header, at the very bottom.
+            double_click(&ctx, &mut layout, egui::pos2(200.0, 790.0), 1.0);
+            let _ = explorer_frame(&ctx, &mut layout, Vec::new(), 2.0);
+            let texts = explorer_frame(&ctx, &mut layout, Vec::new(), 2.1);
+            let seat_shown = texts.iter().any(|(text, _)| text.contains("lead@demo"));
+            assert!(seat_shown, "the seats are drawn: {texts:?}");
+            assert!(layout.files_collapsed, "start: files {files_collapsed}, openrig {openrig_collapsed}; {layout:?}");
+            assert!(
+                layout.terminals_collapsed,
+                "start: files {files_collapsed}, openrig {openrig_collapsed}; {layout:?}"
+            );
+            assert!(
+                !layout.openrig_collapsed,
+                "start: files {files_collapsed}, openrig {openrig_collapsed}; {layout:?}"
+            );
+        }
     }
 }

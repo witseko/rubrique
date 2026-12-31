@@ -7,11 +7,11 @@ name: Security
 on:
   push:
     branches: [main]
-    paths: [Cargo.toml, Cargo.lock, deny.toml, "vendor/phonon/**", .github/workflows/security.yml]
+    paths: [Cargo.toml, Cargo.lock, "phonon/**", "vendor/phonon/**", deny.toml, .github/workflows/security.yml]
   pull_request:
     # Any workflow file, because the dependency review below also covers
     # the GitHub Actions a pull request adds or updates.
-    paths: [Cargo.toml, Cargo.lock, deny.toml, "vendor/phonon/**", ".github/workflows/**"]
+    paths: [Cargo.toml, Cargo.lock, "phonon/**", "vendor/phonon/**", deny.toml, ".github/workflows/**"]
   schedule:
     - cron: "17 6 * * 1"
   workflow_dispatch:
@@ -32,7 +32,7 @@ jobs:
         checks: [advisories, "bans licenses sources"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: stable
       # The cargo-deny binary comes from its GitHub release through an
@@ -43,20 +43,24 @@ jobs:
       # one it knew at that commit), so Dependabot moves both together. The
       # advisory check does not go stale: the RustSec database is fetched
       # fresh on every run.
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+      - uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2.91.11
         with:
           tool: cargo-deny
       - run: cargo deny --locked --all-features check ${{ matrix.checks }}
+      - name: Audit the offline speech helper
+        working-directory: phonon
+        run: cargo deny --locked --all-features check ${{ matrix.checks }}
       - name: Check Phonon patches against upstream advisories
         if: matrix.checks == 'advisories'
         shell: bash
+        working-directory: phonon
         run: |
           metadata="$RUNNER_TEMP/phonon-advisory-metadata.json"
           # Cargo Deny skips registry advisories for paths. Match the same
           # resolved versions to their upstream registry for this check.
           cargo metadata --locked --all-features --format-version 1 |
             jq '
-              (.workspace_root + "/vendor/phonon/") as $prefix |
+              ((.workspace_root | rtrimstr("/phonon")) + "/vendor/phonon/") as $prefix |
               .packages |= map(
                 if .source == null and (.manifest_path | startswith($prefix))
                 then .source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -78,7 +82,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294 # v5.0.0
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           # Any severity fails: the tree is small enough to fix or to
           # decide on each one by hand.

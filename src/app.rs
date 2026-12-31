@@ -10,6 +10,7 @@ mod agent_history;
 mod ask;
 mod changes_panel;
 mod clone_repo;
+mod copy_file;
 mod delegate;
 mod delete;
 mod drafts;
@@ -26,10 +27,14 @@ mod naming;
 mod native_menu;
 mod new_entry;
 mod open_path;
+mod openrig;
+mod printing;
 mod privacy;
 mod read_aloud;
 mod remote;
 mod scratch_paths;
+mod seat_setup;
+mod seats;
 mod side_panel;
 mod structure;
 mod sublime_import;
@@ -37,8 +42,13 @@ mod summary;
 mod tab_groups;
 mod tab_list;
 mod tabs;
+mod team_editor;
+mod terminal_full_screen;
+use terminal_full_screen::TerminalFullScreen;
 mod terminals;
+use terminals::StartupFolds;
 mod text_highlight;
+mod update;
 mod voice;
 
 use crate::ai::agents::{self, Agent};
@@ -65,29 +75,34 @@ use crate::explorer::reorder::move_item;
 use crate::explorer::selection::FileSelection;
 use crate::explorer::tree::{FsNode, is_markdown_path};
 use crate::explorer::view::{
-    ExplorerAction, ExplorerEdits, InlineRename, NewEntry, Revealed, SessionEdit, TreeContext, show_explorer,
+    ExplorerAction, ExplorerEdits, InlineRename, NewEntry, Revealed, SessionEdit, TreeContext, files_menu,
+    show_explorer,
 };
 use crate::format::{Language, format};
 use crate::icons::icon_text_button;
-use crate::icons::{Icon, icon_button};
+use crate::icons::{Icon, icon_button, small_icon_button};
 use crate::install::view::InstallAction;
 use crate::markdown::blocks::{SourceBlock, parse_blocks, parse_source_blocks};
 use crate::markdown::html::{file_url, html_page, is_html_path, with_base};
-use crate::markdown::notes::{self, Note, find_notes, insert_note, remove_note, rewrite_note};
+use crate::markdown::notes::{self, Note, NoteContent, find_notes, insert_note, remove_note, rewrite_note};
 use crate::markdown::render::CodeAction;
 use crate::markdown::table_edit::{self, TableAction, TableCell};
 use crate::media::{MediaKind, format_name, image_uri, media_kind, open_with_system, size_text};
 use crate::rst::{is_rst_path, parse_rst, rst_source_blocks};
 use crate::scratch::{create_scratch, rename_target};
-use crate::settings::accessibility::{DEFAULT_PAGE_ZOOM, TextSize, ZoomGesture, page_zoom_larger, page_zoom_smaller};
+use crate::settings::accessibility::{
+    DEFAULT_PAGE_ZOOM, DEFAULT_TEXT_SIZE, ZoomGesture, page_zoom_larger, page_zoom_smaller, text_size_larger,
+    text_size_smaller,
+};
 use crate::settings::layout::{ExplorerView, PreviewMode, TabPosition};
 use crate::settings::view::{
-    AiInfo, AppearanceInfo, ScratchInfo, SettingsAction, SettingsGroup, TerminalsInfo, VoiceInfo, show_settings,
+    AiInfo, AppearanceInfo, FilesInfo, ScratchInfo, SettingsAction, SettingsGroup, TerminalsInfo, VoiceInfo,
+    show_settings,
 };
 use crate::settings::{Settings, default_agents_folder, default_scratch_folder, default_skills_folder, themes_folder};
 use crate::terminal::agent_sessions::SessionHistory;
 use crate::terminal::is_terminal_path;
-use crate::terminal::monitor::{TerminalMonitor, in_saved_order};
+use crate::terminal::monitor::{TerminalMonitor, TerminalRow, in_saved_order};
 use crate::terminal::session::LiveTerminal;
 use crate::terminal::tmux::Tmux;
 use crate::terminal::view::show_terminal;
@@ -100,6 +115,10 @@ use privacy::AfterPassword;
 /// How long a status message ("Copied ...") stays visible.
 const STATUS_MESSAGE_SECONDS: f64 = 4.0;
 const EXPLORER_DEFAULT_WIDTH: f32 = 260.0;
+/// Width of the strip left of the page while the explorer is hidden.
+const EXPLORER_STRIP_WIDTH: f32 = 36.0;
+/// Width and height of the buttons on that strip.
+const STRIP_BUTTON_SIZE: f32 = 28.0;
 /// Width of the settings panel.
 /// Starting height of the AI output panel.
 const AI_OUTPUT_HEIGHT: f32 = 230.0;
@@ -121,6 +140,9 @@ const NOTE_CARD_TINT: f32 = 0.18;
 const RENAME_DIALOG_WIDTH: f32 = 380.0;
 /// Width of the "unsaved changes" dialog.
 const UNSAVED_DIALOG_WIDTH: f32 = 440.0;
+/// What the "unsaved changes" dialog says about a file.
+const UNSAVED_BODY: &str =
+    "Your edits are not saved yet. Keep for later closes the file and brings them back when you open it again.";
 /// Inner margin (x, y) of the status bar.
 const BAR_MARGIN: (i8, i8) = (10, 6);
 /// Opacity of the warning color behind the "changed on disk" bar.
@@ -190,8 +212,11 @@ enum OpenFile {
         /// Cursor and undo history while the tab is hidden.
         editor: Option<EditorState>,
         /// A Markdown or HTML file shows its source instead of the
-        /// preview. Every file opens in preview; this lasts only for its tab.
+        /// preview, and a rig spec its YAML instead of the team form. Every
+        /// file opens in preview; this lasts only for its tab.
         source: bool,
+        /// The team form of an `OpenRig` rig spec (when `OpenRig` is on).
+        team: Option<Box<team_editor::common::TeamEditor>>,
     },
     /// An image (shown in the page) or a video (shown as a card).
     Media {
@@ -286,6 +311,8 @@ enum PageMode {
     Edit,
     /// The raw text in the editor.
     Source,
+    /// The team form of a rig spec.
+    Form,
 }
 
 /// An action that closes files, so it may need the "unsaved changes"
@@ -335,12 +362,16 @@ pub struct RubriqueApp {
     zoom_gesture: ZoomGesture,
     /// The same for the text area, when the pointer is over it.
     page_zoom_gesture: ZoomGesture,
+    /// A terminal tab filling the screen (see `terminal_full_screen.rs`).
+    terminal_full_screen: TerminalFullScreen,
     /// The menus in the macOS menu bar, installed on the first frame.
     #[cfg(target_os = "macos")]
     native_menu: native_menu::NativeMenuState,
     /// Message for the status bar and the egui time (seconds) it was first
     /// shown; `NaN` until the next frame fills it in.
     status_message: Option<(String, f64)>,
+    /// The clipboard used for file references.
+    file_clipboard: copy_file::FileClipboard,
     /// Cursor and count stats from the last editor frame.
     stats: Option<TextStats>,
     /// Last title sent to the window, to avoid resending it every frame.
@@ -389,11 +420,15 @@ pub struct RubriqueApp {
     last_agent_check: f64,
     /// Terminals whose agent sessions are unfolded in the list.
     expanded_terminals: Vec<String>,
+    /// Groups of the Terminals list folded down to their header, by key.
+    folded_terminal_groups: Vec<String>,
     /// Tab groups folded down to their chip, by folder (an empty path for
     /// the files outside every folder).
     folded_groups: Vec<PathBuf>,
     /// `@tmux-` messages waiting for a busy terminal to be idle.
     pending_sends: Vec<delegate::PendingSend>,
+    /// `OpenRig` task composition and status for the Tasks panel.
+    openrig: openrig::OpenRigPanel,
     /// What typing `@` suggests, and when it was gathered (egui time):
     /// gathering reads folders, so it is redone every few seconds only.
     mention_cache: (f64, Vec<Suggestion>),
@@ -404,12 +439,21 @@ pub struct RubriqueApp {
     scroll_to_revealed: bool,
     /// The files or folder the "Delete" dialog asks about, while it is open.
     deleting: Option<Vec<PathBuf>>,
+    /// The `OpenRig` seat whose "Stop seat" dialog is open.
+    stopping_seat: Option<String>,
+    /// The "Add seat" or "Seat setup" dialog, while it is open.
+    seat_setup: Option<seat_setup::SeatSetupDialog>,
+    /// Terminals and `OpenRig` were folded at startup if they had nothing to
+    /// show (each once its first check finished).
+    startup_folds: StartupFolds,
     /// The range selected in the file tree.
     file_selection: FileSelection,
     /// The "Open path" dialog, while it is open.
     open_path: Option<open_path::OpenPathDialog>,
     /// The "Clone repository" dialog, while it is open.
     clone_repo: Option<clone_repo::CloneDialog>,
+    /// The `OpenRig` "New team" dialog, while it is open.
+    new_team: Option<team_editor::states::NewTeamDialog>,
     /// Watches the tmux sessions for the explorer; `None` when tmux is not installed.
     terminals: Option<TerminalMonitor>,
     /// The merge screen for the open file, while it is open.
@@ -429,6 +473,8 @@ pub struct RubriqueApp {
     install: install::InstallState,
     /// The HTML preview drawn by a Chromium browser.
     html_snapshots: html_snapshot::HtmlSnapshots,
+    /// Temporary pages handed off to the browser for printing.
+    print_folder: Option<printing::PrintFolder>,
     /// Unsaved edits kept between runs.
     drafts: drafts::DraftState,
     /// Scratch key for this session, PIN lock screen and their dialogs.
@@ -437,6 +483,8 @@ pub struct RubriqueApp {
     remote: remote::RemoteState,
     /// The open file's Helm chart and the Helm panel.
     helm: helm::HelmState,
+    /// The check for new versions and its explorer card.
+    update: update::UpdateState,
     /// The git branch of the open file's folder, and switch or pull in flight.
     git: git_branch::GitState,
 }
@@ -448,6 +496,10 @@ struct NoteDraft {
     quote: String,
     /// Where that text is in the source, when known (selection in Edit mode).
     range: Option<std::ops::Range<usize>>,
+    /// The block that held the preview selection, if it stayed in one block.
+    source_block: Option<std::ops::Range<usize>>,
+    /// The document revision at which the selection was captured.
+    source_revision: u64,
     /// What the note says.
     text: String,
     /// The note being changed, for Edit.
@@ -490,9 +542,11 @@ impl RubriqueApp {
             quit_confirmed: false,
             zoom_gesture: ZoomGesture::default(),
             page_zoom_gesture: ZoomGesture::default(),
+            terminal_full_screen: TerminalFullScreen::default(),
             #[cfg(target_os = "macos")]
             native_menu: native_menu::NativeMenuState::NotYet,
             status_message: None,
+            file_clipboard: copy_file::FileClipboard::default(),
             stats: None,
             window_title: String::new(),
             themes,
@@ -514,17 +568,23 @@ impl RubriqueApp {
             session_edit: None,
             new_entry: None,
             pending_sends: Vec::new(),
+            openrig: openrig::OpenRigPanel::default(),
             folded_groups: Vec::new(),
             agent_history: agent_history::load_history(),
             last_agent_check: f64::NEG_INFINITY,
             expanded_terminals: Vec::new(),
+            folded_terminal_groups: Vec::new(),
             mention_cache: (f64::NEG_INFINITY, Vec::new()),
             revealed: None,
             scroll_to_revealed: false,
             deleting: None,
+            stopping_seat: None,
+            seat_setup: None,
+            startup_folds: StartupFolds::default(),
             file_selection: FileSelection::default(),
             open_path: None,
             clone_repo: None,
+            new_team: None,
             terminals: Tmux::find().map(|tmux| TerminalMonitor::start(tmux, ctx)),
             merging: None,
             last_disk_check: 0.0,
@@ -535,10 +595,12 @@ impl RubriqueApp {
             read_aloud: read_aloud::ReadAloud::default(),
             install: install::InstallState::default(),
             html_snapshots: html_snapshot::HtmlSnapshots::default(),
+            print_folder: None,
             drafts: drafts::DraftState::default(),
             privacy,
             remote: remote::RemoteState::default(),
             helm: helm::HelmState::default(),
+            update: update::UpdateState::default(),
             git: git_branch::GitState::default(),
         };
         preview_selection::install(ctx);
@@ -634,6 +696,10 @@ impl RubriqueApp {
                 if crate::remote::is_mirror(&document.path) {
                     self.fetch_remote_images(&document.path, &document.text);
                 }
+                let is_team = self.settings.openrig_enabled
+                    && team_editor::is_yaml_path(&document.path)
+                    && crate::openrig::spec::is_rig_spec(&document.text);
+                let team = is_team.then(|| Box::new(team_editor::common::TeamEditor::new(&document)));
                 Some(OpenFile::Text {
                     document,
                     preview: None,
@@ -641,6 +707,7 @@ impl RubriqueApp {
                     disk_notice: None,
                     editor: None,
                     source: false,
+                    team,
                 })
             }
             Ok(Opened::Unsupported(reason)) => Some(OpenFile::Unsupported { path, reason }),
@@ -683,13 +750,6 @@ impl RubriqueApp {
         self.sort_tabs_into_groups();
     }
 
-    /// Ask to remove a root; unsaved files inside it need the question.
-    fn request_remove_root(&mut self, path: PathBuf) {
-        if self.roots.len() > 1 {
-            self.request(GuardedAction::RemoveRoot(path));
-        }
-    }
-
     /// Move root `from` to go before root `to` (dragged in the explorer),
     /// and its tab group with it.
     fn move_root(&mut self, from: usize, to: usize) {
@@ -698,12 +758,8 @@ impl RubriqueApp {
         self.sort_tabs_into_groups();
     }
 
-    /// Take a root out of the explorer, keeping at least one, and close the
-    /// tabs inside it.
+    /// Take a root out of the explorer and close the tabs inside it.
     fn remove_root_now(&mut self, path: &Path) {
-        if self.roots.len() <= 1 {
-            return;
-        }
         self.roots.retain(|root| root.path != path);
         self.close_tabs_inside(path);
         self.remember_roots();
@@ -765,7 +821,7 @@ impl RubriqueApp {
     /// Switch a supported text file between source and preview.
     fn toggle_preview(&mut self) {
         self.finish_block_edit();
-        let has_preview = self.open_file.path().is_some_and(has_preview);
+        let has_preview = self.open_file.path().is_some_and(has_preview) || self.showing_team_file();
         if has_preview && let OpenFile::Text { source, .. } = &mut self.open_file {
             *source = !*source;
             preview_selection::clear(&self.repaint);
@@ -790,11 +846,11 @@ impl RubriqueApp {
     /// mode and show the preview, Source shows the editor.
     fn set_page_mode(&mut self, mode: PageMode) {
         self.finish_block_edit();
-        let has_preview = self.open_file.path().is_some_and(has_preview);
+        let has_preview = self.open_file.path().is_some_and(has_preview) || self.showing_team_file();
         match mode {
             PageMode::Read => self.settings.layout.preview_mode = PreviewMode::Read,
             PageMode::Edit => self.settings.layout.preview_mode = PreviewMode::Edit,
-            PageMode::Source => {}
+            PageMode::Source | PageMode::Form => {}
         }
         if has_preview && let OpenFile::Text { source, .. } = &mut self.open_file {
             *source = mode == PageMode::Source;
@@ -803,13 +859,24 @@ impl RubriqueApp {
 
     /// How the open file is shown, for the Read | Edit | Source switch.
     fn page_mode(&self) -> PageMode {
-        if !self.showing_any_preview() {
+        if self.showing_team_file() {
+            if matches!(self.open_file, OpenFile::Text { source: true, .. }) {
+                PageMode::Source
+            } else {
+                PageMode::Form
+            }
+        } else if !self.showing_any_preview() {
             PageMode::Source
         } else if self.showing_preview() && self.settings.layout.preview_mode == PreviewMode::Edit {
             PageMode::Edit
         } else {
             PageMode::Read
         }
+    }
+
+    /// True when the open tab is a rig spec with a team form (shown or not).
+    fn showing_team_file(&self) -> bool {
+        matches!(self.open_file, OpenFile::Text { team: Some(_), .. })
     }
 
     /// True when the right panel shows the Markdown preview (Read or Edit).
@@ -1103,15 +1170,13 @@ impl RubriqueApp {
         }
         let current = self.settings.accessibility.text_size;
         let size = if ctx.input_mut(|input| input.consume_shortcut(&TEXT_DEFAULT)) {
-            TextSize::Default
+            DEFAULT_TEXT_SIZE
         } else if ctx.input_mut(|input| TEXT_LARGER.iter().any(|keys| input.consume_shortcut(keys))) {
-            current.larger()
+            text_size_larger(current)
         } else if ctx.input_mut(|input| input.consume_shortcut(&TEXT_SMALLER)) {
-            current.smaller()
+            text_size_smaller(current)
         } else {
-            // egui turns the wheel into zoom while Cmd/Ctrl is down (and
-            // leaves the scroll delta at zero, so nothing scrolls), and folds
-            // a pinch into the same factor.
+            // A modified wheel and a pinch both arrive as a zoom factor.
             let factor = ctx.input(egui::InputState::zoom_delta);
             let over_page = self
                 .ask
@@ -1129,12 +1194,16 @@ impl RubriqueApp {
                 }
                 return;
             }
-            self.zoom_gesture.step(current, factor)
+            match self.zoom_gesture.direction(factor) {
+                1 => text_size_larger(current),
+                -1 => text_size_smaller(current),
+                _ => current,
+            }
         };
         if size != current {
             self.settings.accessibility.text_size = size;
             apply_accessibility(ctx, &self.settings.accessibility);
-            self.show_status(format!("Text size: {} ({}%)", size.name(), (size.scale() * 100.0).round()));
+            self.show_status(format!("Text size: {size}%"));
         }
     }
 
@@ -1163,7 +1232,9 @@ impl RubriqueApp {
 
     /// Remember the window size and the open tabs, then write the settings file.
     fn save_settings(&mut self, ctx: &Context) {
-        if let Some(rect) = ctx.input(|input| input.viewport().inner_rect) {
+        let full_screen = ctx.input(|input| input.viewport().fullscreen.unwrap_or(false));
+        // A full screen window keeps the size it had before.
+        if !full_screen && let Some(rect) = ctx.input(|input| input.viewport().inner_rect) {
             // In points of the native scale, as the window was opened with, not zoomed ones.
             let zoom = ctx.zoom_factor();
             self.settings.window_size = Some((rect.width() * zoom, rect.height() * zoom));
@@ -1321,11 +1392,15 @@ impl RubriqueApp {
         if response.should_close() {
             self.settings_open = false;
         }
+        if !self.settings_open {
+            self.openrig.settings_closed();
+        }
     }
 
     /// The settings window's content. Theme picks apply at once.
     fn settings_panel(&mut self, ui: &mut Ui) {
         let read_aloud = self.read_aloud.info();
+        let can_print = self.can_print_document();
         let folder = themes_folder();
         let scratch_folder = self.settings.scratch_folder_or_default();
         let install = self.install_status();
@@ -1358,6 +1433,7 @@ impl RubriqueApp {
         };
         let tmux = self.terminals.as_ref().map(|monitor| monitor.tmux().program());
         let terminals = TerminalsInfo { found: tmux, recipe: self.install.tmux.as_ref(), install: &install };
+        let openrig = self.openrig.settings_info(&mut self.settings.openrig_enabled, &self.settings.openrig_rigs);
         let highlight = self.rule_writer.highlight_info(&mut self.settings.text_highlight, ask_tool_name);
         let html_preview =
             html_snapshot::html_preview_info(&mut self.settings.html_browser_preview, &self.html_snapshots, &install);
@@ -1373,44 +1449,34 @@ impl RubriqueApp {
             },
             highlight,
             &mut self.settings.accessibility,
-            scratch,
-            &mut self.settings.note_marks,
+            FilesInfo { scratch, note_marks: &mut self.settings.note_marks, html_preview, can_print },
             privacy,
             ai,
             voice,
             read_aloud,
             terminals,
-            html_preview,
+            openrig,
+            self.update.settings_info(&mut self.settings.updates),
         );
         // Rules edited in the Highlights group color plain text at once;
         // they are compiled again only when they changed.
         install_text_rules(ui.ctx(), self.settings.text_highlight.active_rules());
-        let Some(action) = action else {
-            return;
-        };
-        self.apply_settings_action(
-            ui.ctx(),
-            action,
-            folder.as_deref(),
-            scratch_folder.as_deref(),
-            skills_folder.as_deref(),
-            agents_folder.as_deref(),
-        );
+        if let Some(action) = action {
+            self.apply_settings_action(
+                ui.ctx(),
+                action,
+                [folder.as_deref(), scratch_folder.as_deref(), skills_folder.as_deref(), agents_folder.as_deref()],
+            );
+        }
     }
 
-    /// Handle the requested change after the settings view releases its borrows.
-    fn apply_settings_action(
-        &mut self,
-        ctx: &Context,
-        action: SettingsAction,
-        folder: Option<&Path>,
-        scratch_folder: Option<&Path>,
-        skills_folder: Option<&Path>,
-        agents_folder: Option<&Path>,
-    ) {
+    /// Carry out a click in the settings window. `folders` are the themes,
+    /// scratch, skills and agents folders the window showed.
+    fn apply_settings_action(&mut self, ctx: &Context, action: SettingsAction, folders: [Option<&Path>; 4]) {
+        let [themes_folder, scratch_folder, skills_folder, agents_folder] = folders;
         match action {
             SettingsAction::PickTheme(_) | SettingsAction::PickCodeColors(_) | SettingsAction::ReloadThemes => {
-                self.appearance_settings_action(ctx, &action, folder);
+                self.appearance_settings_action(ctx, &action, themes_folder);
             }
             SettingsAction::AccessibilityChanged => self.apply_look(ctx),
             SettingsAction::WriteHighlightRule => self.write_highlight_rule(),
@@ -1444,9 +1510,23 @@ impl RubriqueApp {
             SettingsAction::VoiceCommandChanged => self.check_voice_tool(),
             SettingsAction::DownloadPhonon => self.download_phonon(ctx),
             SettingsAction::CheckTerminals => self.check_terminals_again(),
+            SettingsAction::AddRemoteRig(host) => {
+                if self.openrig.add_remote_rig(ctx, host, &mut self.settings.openrig_rigs) {
+                    self.write_settings();
+                }
+            }
+            SettingsAction::RemoveRemoteRig(host) => {
+                self.openrig.remove_remote_rig(&host, &mut self.settings.openrig_rigs);
+                self.write_settings();
+            }
+            SettingsAction::CheckRemoteRig(host) => self.openrig.check_remote_rig(ctx, host),
+            SettingsAction::OpenRigToggled => self.write_settings(),
             SettingsAction::CheckHtmlBrowser => self.check_html_browser(),
+            SettingsAction::PrintDocument => self.print_document(ctx),
             SettingsAction::Copy(text) => self.install_action(ctx, InstallAction::Copy(text)),
             SettingsAction::Install(action) => self.install_action(ctx, action),
+            SettingsAction::CheckForUpdates => self.start_update_check(ctx),
+            SettingsAction::OpenReleasePage(version) => self.open_release_page(ctx, version),
             SettingsAction::Close => self.settings_open = false,
             // The Privacy buttons (privacy.rs).
             _ => self.privacy_action(&action),
@@ -1482,24 +1562,48 @@ impl RubriqueApp {
         let OpenFile::Text { document, .. } = &self.open_file else {
             return;
         };
-        let path = document.path.clone();
+        let (path, text) = (document.path.clone(), document.text.clone());
+        self.show_page_in_browser(ctx, &path, &text);
+    }
+
+    /// Show a Markdown, HTML or reStructuredText file from the explorer in
+    /// the system browser. The open tab's text wins over the file on disk,
+    /// so unsaved changes show too.
+    fn open_file_in_browser(&mut self, ctx: &Context, path: &Path) {
+        if self.open_file.path() == Some(path) {
+            self.open_in_browser(ctx);
+            return;
+        }
+        if crate::crypto::file_is_encrypted(path) {
+            self.show_status("Encrypted scratches do not open in the browser".to_string());
+            return;
+        }
+        match std::fs::read_to_string(path) {
+            Ok(text) => self.show_page_in_browser(ctx, path, &text),
+            Err(error) => self.show_status(format!("Cannot read {}: {error}", name_text(path))),
+        }
+    }
+
+    /// Turn `text` (the contents of `path`) into a page and open it in the
+    /// system browser, from a temporary copy.
+    fn show_page_in_browser(&mut self, ctx: &Context, path: &Path, text: &str) {
         let folder = path.parent().map(|folder| format!("{}/", file_url(folder))).unwrap_or_default();
-        let page = if is_markdown_path(&path) {
+        let page = if is_markdown_path(path) {
             let palette = self.current_palette(ctx);
-            html_page(&name_text(&path), &parse_blocks(&document.text), &palette, Some(&folder))
-        } else if is_html_path(&path) {
-            with_base(&document.text, &folder)
-        } else if is_rst_path(&path) {
+            html_page(&name_text(path), &parse_blocks(text), &palette, Some(&folder))
+        } else if is_html_path(path) {
+            with_base(text, &folder)
+        } else if is_rst_path(path) {
             let palette = self.current_palette(ctx);
-            html_page(&name_text(&path), &parse_rst(&document.text), &palette, Some(&folder))
+            html_page(&name_text(path), &parse_rst(text), &palette, Some(&folder))
         } else {
             self.show_status("Open in browser works for Markdown, HTML and reStructuredText files".to_string());
             return;
         };
-        match write_browser_copy(&path, &page) {
+        match write_browser_copy(path, &page) {
             Ok(copy) => {
                 ctx.open_url(egui::OpenUrl::new_tab(file_url(&copy)));
-                self.show_status(format!("Opened {} in the browser", name_text(&path)));
+                self.show_status(format!("Opened {} in the browser", name_text(path)));
             }
             Err(error) => self.show_status(format!("Cannot write the browser copy: {error}")),
         }
@@ -1868,16 +1972,22 @@ impl RubriqueApp {
             .collect();
         let terminal_rows =
             self.terminals.as_ref().map(|monitor| in_saved_order(monitor.rows(), &self.settings.terminal_order));
+        let terminal_groups = self.terminal_groups(terminal_rows.as_deref());
         let scratch_folder = self.settings.scratch_folder_or_default();
         let context = TreeContext {
             root: Path::new(""),
-            can_remove_roots: self.roots.len() > 1,
+            several_roots: self.roots.len() > 1,
             filter: self.settings.explorer_filter,
             open_file: open_path.as_deref(),
             dirty_files: &dirty_files,
             note_marks: self.settings.note_marks.then_some(&self.note_marks),
             remote_enabled: self.settings.remote.enabled,
             terminals: terminal_rows.as_deref(),
+            terminal_groups: &terminal_groups.terminals,
+            rig_groups: &terminal_groups.rigs,
+            remote_rigs: !self.settings.openrig_rigs.is_empty(),
+            openrig: self.settings.openrig_enabled,
+            folded_terminal_groups: &self.folded_terminal_groups,
             open_terminal: match &self.open_file {
                 OpenFile::Terminal { terminal } => Some(terminal.name.as_str()),
                 _ => None,
@@ -1909,64 +2019,179 @@ impl RubriqueApp {
         if action.is_some() {
             self.revealed = None;
         }
+        if let Some(action) = action {
+            self.apply_explorer_action(ui.ctx(), action, terminal_rows.as_deref());
+        }
+    }
+
+    /// Carry out a click in the explorer. `terminal_rows` is the Terminals
+    /// list as it was drawn, for a dragged terminal.
+    fn apply_explorer_action(&mut self, ctx: &Context, action: ExplorerAction, terminal_rows: Option<&[TerminalRow]>) {
         match action {
             // Opens a tab, or switches to the file's tab when it is open.
-            Some(ExplorerAction::OpenFile(path)) => self.open_in_tab(path),
-            Some(ExplorerAction::OpenInFileManager(path)) => {
+            ExplorerAction::OpenFile(path) => self.open_in_tab(path),
+            ExplorerAction::OpenInFileManager(path) => {
                 if let Err(error) = crate::media::open_in_file_manager(&path) {
                     self.show_status(error);
                 }
             }
-            Some(ExplorerAction::Copy(text)) => self.copy_to_clipboard(ui.ctx(), text),
-            Some(ExplorerAction::Refresh) => {
+            ExplorerAction::OpenInBrowser(path) => self.open_file_in_browser(ctx, &path),
+            ExplorerAction::Copy(text) => self.copy_to_clipboard(ctx, text),
+            ExplorerAction::CopyFile(path) => self.copy_file(&path),
+            ExplorerAction::HideExplorer => self.settings.layout.explorer_hidden = true,
+            ExplorerAction::Refresh => {
                 self.roots.iter_mut().for_each(FsNode::refresh);
                 self.note_marks.clear();
                 if let Some(monitor) = &self.terminals {
                     monitor.refresh();
                 }
             }
-            Some(ExplorerAction::OpenTerminal(name)) => self.open_terminal_session(&name),
-            Some(ExplorerAction::NewTerminal) => self.request_new_terminal(),
-            Some(ExplorerAction::New(folder, kind)) => self.start_new_entry(folder, kind),
-            Some(ExplorerAction::ShowTerminalInFiles(name)) => self.show_terminal_in_files(&name),
-            Some(ExplorerAction::RenameTerminal(name)) => self.start_terminal_rename(name),
-            Some(ExplorerAction::ExitTerminal(name)) => self.exit_terminal(&name),
-            Some(ExplorerAction::ToggleAgentSessions(name)) => self.toggle_agent_sessions(name),
-            Some(ExplorerAction::ResumeAgentSession { terminal, id, new_terminal }) => {
+            ExplorerAction::OpenTerminal(name) => self.open_terminal_session(&name),
+            ExplorerAction::NewTerminal => self.request_new_terminal(),
+            ExplorerAction::ShowTerminalInFiles(name) => self.show_terminal_in_files(&name),
+            ExplorerAction::RenameTerminal(name) => self.start_terminal_rename(name),
+            ExplorerAction::ExitTerminal(name) => self.exit_terminal(&name),
+            ExplorerAction::Seat(name, command) => self.seat_command(ctx, name, command),
+            ExplorerAction::AddSeat { seats } => self.start_add_seat(&seats),
+            ExplorerAction::OpenRigSettings => {
+                self.settings_group = SettingsGroup::OpenRig;
+                self.settings_open = true;
+            }
+            ExplorerAction::NewOpenRigTeam => self.new_team = Some(team_editor::states::NewTeamDialog::default()),
+            ExplorerAction::New(folder, kind) => self.start_new_entry(folder, kind),
+            ExplorerAction::ToggleAgentSessions(name) => self.toggle_agent_sessions(name),
+            ExplorerAction::ResumeAgentSession { terminal, id, new_terminal } => {
                 self.resume_agent_session(&terminal, &id, new_terminal);
             }
-            Some(ExplorerAction::RemoveRoot(path)) => self.request_remove_root(path),
-            Some(ExplorerAction::MoveRoot { from, to }) => self.move_root(from, to),
-            Some(ExplorerAction::MoveTerminal { from, to }) => {
-                // The new order is the list as it was drawn, with the move.
-                let mut names: Vec<String> = terminal_rows.iter().flatten().map(|row| row.info.name.clone()).collect();
-                move_item(&mut names, from, to);
-                self.settings.terminal_order = names;
+            ExplorerAction::RemoveRoot(path) => self.request(GuardedAction::RemoveRoot(path)),
+            ExplorerAction::MoveRoot { from, to } => self.move_root(from, to),
+            ExplorerAction::ToggleTerminalGroup(key) => self.toggle_terminal_group(key),
+            ExplorerAction::MoveTerminal { name, anchor, after } => {
+                self.move_terminal(terminal_rows, &name, &anchor, after);
             }
-            Some(ExplorerAction::AddFolder) => self.choose_folder_to_add(),
-            Some(ExplorerAction::OpenPath) => self.start_open_path(),
-            Some(ExplorerAction::CloneRepository) => self.start_clone_repo(),
-            Some(ExplorerAction::AddRemoteFolder) => self.open_add_remote(),
-            Some(ExplorerAction::NewScratch { encrypted }) => {
+            ExplorerAction::AddFolder => self.choose_folder_to_add(),
+            ExplorerAction::ChooseFiles => self.choose_files_to_open(),
+            ExplorerAction::OpenPath => self.start_open_path(),
+            ExplorerAction::CloneRepository => self.start_clone_repo(),
+            ExplorerAction::AddRemoteFolder => self.open_add_remote(),
+            ExplorerAction::NewScratch { encrypted } => {
                 let encrypted = encrypted.unwrap_or_else(|| self.encrypt_new_scratches());
-                self.new_scratch(ui.ctx(), encrypted);
+                self.new_scratch(ctx, encrypted);
             }
-            Some(ExplorerAction::Rename(path)) => self.start_rename(path),
-            Some(ExplorerAction::SetEncrypted { path, encrypt }) => self.set_scratch_encrypted(&path, encrypt),
-            Some(ExplorerAction::RenameInTree(path)) => {
+            ExplorerAction::Rename(path) => self.start_rename(path),
+            ExplorerAction::SetEncrypted { path, encrypt } => self.set_scratch_encrypted(&path, encrypt),
+            ExplorerAction::RenameInTree(path) => {
                 self.clear_name_fields();
                 self.tree_rename = Some(InlineRename::new(path));
             }
-            Some(ExplorerAction::MoveFiles(paths)) => self.choose_move_folder(&paths),
-            Some(ExplorerAction::Delete(paths)) => self.request_delete(paths),
-            None => {}
+            ExplorerAction::MoveFiles(paths) => self.choose_move_folder(&paths),
+            ExplorerAction::Delete(paths) => self.request_delete(paths),
         }
+    }
+
+    /// The bars and panels around the page: menu and status bars, the
+    /// explorer, the side panel and the AI and Helm output.
+    fn panels_around_page(&mut self, ui: &mut Ui, bar_frame: egui::Frame) {
+        let style = ui.ctx().global_style();
+        // macOS has the menus in its own bar at the top of the screen.
+        #[cfg(not(target_os = "macos"))]
+        if self.settings.accessibility.show_menu_bar {
+            egui::Panel::top("menu-bar").frame(bar_frame).show(ui, |ui| self.menu_bar(ui));
+        }
+        egui::Panel::bottom("status-bar").frame(bar_frame).show(ui, |ui| self.status_bar(ui));
+        // Settings open from the menus (the macOS menu bar, or the bar in the
+        // window). Only where that bar is switched off does a gear at the
+        // bottom of the explorer stay, so Settings can still be found.
+        let menu_hidden = cfg!(not(target_os = "macos")) && !self.settings.accessibility.show_menu_bar;
+        let update_card = self.update_card_wanted();
+        if self.settings.layout.explorer_hidden {
+            self.explorer_strip(ui, menu_hidden);
+        } else {
+            self.explorer_side(ui, menu_hidden, update_card);
+        }
+        self.right_panel(ui);
+        if self.ask.job.is_some() && self.merging.is_none() {
+            egui::Panel::bottom("ai-output")
+                .resizable(true)
+                .default_size(AI_OUTPUT_HEIGHT)
+                .frame(egui::Frame::side_top_panel(&style).inner_margin(0))
+                .show(ui, |ui| self.ai_output_panel(ui));
+        }
+        if self.helm.panel.is_some() && self.merging.is_none() {
+            egui::Panel::bottom("helm-output")
+                .resizable(true)
+                .default_size(AI_OUTPUT_HEIGHT)
+                .frame(egui::Frame::side_top_panel(&style).inner_margin(0))
+                .show(ui, |ui| self.helm_panel(ui));
+        }
+    }
+
+    /// The explorer on the left, with the update card and the Settings gear
+    /// (where the menu bar is hidden) at its bottom.
+    fn explorer_side(&mut self, ui: &mut Ui, menu_hidden: bool, update_card: bool) {
+        egui::Panel::left("explorer").resizable(true).default_size(EXPLORER_DEFAULT_WIDTH).show(ui, |ui| {
+            if menu_hidden || update_card {
+                egui::Panel::bottom("explorer-footer").show_separator_line(false).show(ui, |ui| {
+                    ui.add_space(4.0);
+                    if update_card {
+                        self.update_card(ui);
+                        ui.add_space(4.0);
+                    }
+                    if menu_hidden {
+                        ui.horizontal(|ui| {
+                            let tip = "Settings (Ctrl+,)";
+                            let gear = icon_button(ui, Icon::Gear, "Settings", tip, self.settings_open);
+                            if gear.clicked() {
+                                self.toggle_settings();
+                            }
+                        });
+                    }
+                    ui.add_space(2.0);
+                });
+            }
+            self.explorer_panel(ui);
+        });
+    }
+
+    /// The thin strip left of the page while the explorer is hidden, with
+    /// the button that shows it again, the Files menu under it, and the Settings gear at its bottom
+    /// where the menu bar is hidden.
+    fn explorer_strip(&mut self, ui: &mut Ui, menu_hidden: bool) {
+        // No side margins, so the buttons sit in the middle of the strip.
+        let frame = egui::Frame::side_top_panel(&ui.ctx().global_style()).inner_margin(egui::Margin::symmetric(0, 6));
+        let strip = egui::Panel::left("explorer-strip").resizable(false).exact_size(EXPLORER_STRIP_WIDTH).frame(frame);
+        strip.show(ui, |ui| {
+            if menu_hidden {
+                egui::Panel::bottom("explorer-strip-footer").show_separator_line(false).show(ui, |ui| {
+                    ui.vertical_centered(|ui| {
+                        let gear = icon_button(ui, Icon::Gear, "Settings", "Settings (Ctrl+,)", self.settings_open);
+                        if gear.clicked() {
+                            self.toggle_settings();
+                        }
+                    });
+                    ui.add_space(2.0);
+                });
+            }
+            ui.vertical_centered(|ui| {
+                let tip = "Show the explorer";
+                if small_icon_button(ui, Icon::Explorer, STRIP_BUTTON_SIZE, "Show explorer", tip).clicked() {
+                    self.settings.layout.explorer_hidden = false;
+                }
+                let mut action = None;
+                let remote_enabled = self.settings.remote.enabled;
+                let filter = &mut self.settings.explorer_filter;
+                files_menu(ui, &mut self.roots, remote_enabled, STRIP_BUTTON_SIZE, filter, &mut action);
+                if let Some(action) = action {
+                    self.apply_explorer_action(ui.ctx(), action, None);
+                }
+            });
+        });
     }
 
     /// The bar above the page, when any tab is open: the tab strip, or the
     /// active tab's name while the tabs are listed in the explorer.
     fn page_header(&mut self, ui: &mut Ui) {
-        if self.tabs.is_empty() {
+        if self.tabs.is_empty() || self.terminal_full_screen.is_showing() {
             return;
         }
         match self.settings.layout.tab_position {
@@ -2021,7 +2246,7 @@ impl RubriqueApp {
             }
             OpenFile::Preview { path, preview } => preview_status = preview.show(ui, path),
             OpenFile::Unsupported { path, reason } => unsupported_notice(ui, path, reason),
-            OpenFile::Text { document, preview, delimited, disk_notice, source, .. } => {
+            OpenFile::Text { document, preview, delimited, disk_notice, source, team, .. } => {
                 if let Some(session) = &mut self.merging {
                     merge_action = show_merge(ui, session, &name_text(&document.path));
                 } else if let Some(state) = disk_notice {
@@ -2052,6 +2277,8 @@ impl RubriqueApp {
                     });
                     preview_event = output.event;
                     self.voice.preview_hover = output.hovered;
+                } else if !*source && let Some(team) = team {
+                    team_editor::show(ui, team, document);
                 } else if !*source && let Some(kind) = Delimited::of_path(&document.path) {
                     DelimitedPreview::show(delimited, ui, kind, document);
                 } else if !*source && has_preview(&document.path) {
@@ -2093,6 +2320,7 @@ impl RubriqueApp {
         if let Some(status) = preview_status {
             self.show_status(status);
         }
+        self.team_events(ui.ctx());
     }
 
     /// Act on what the user did in the preview.
@@ -2363,7 +2591,9 @@ impl RubriqueApp {
             .order(egui::Order::Foreground)
             .fixed_pos(selection.pointer + egui::vec2(10.0, 14.0));
         let shown = area.show(ctx, |ui| {
-            ui.button("+ Add note").on_hover_text("Add a note about the selected text (Cmd+Shift+M)").clicked()
+            ui.button("+ Add note")
+                .on_hover_text("Write or record a note about the selected text (Cmd+Shift+M)")
+                .clicked()
         });
         preview_selection::set_button_rect(ctx, shown.response.rect);
         if shown.inner {
@@ -2381,6 +2611,8 @@ impl RubriqueApp {
             preview_selection::current(ctx).map(|selection| NoteDraft {
                 quote: normalize_space(&selection.text),
                 range: None,
+                source_block: selection.source_block,
+                source_revision: document.revision(),
                 text: String::new(),
                 existing: None,
                 error: None,
@@ -2392,6 +2624,8 @@ impl RubriqueApp {
                 NoteDraft {
                     quote: normalize_space(&shown),
                     range: Some(range),
+                    source_block: None,
+                    source_revision: document.revision(),
                     text: String::new(),
                     existing: None,
                     error: None,
@@ -2433,6 +2667,7 @@ impl RubriqueApp {
             return;
         }
         let mentions = self.mentions(ctx);
+        let can_record = self.open_file.path().is_some_and(is_markdown_path);
         let Some(draft) = &mut self.note_draft else {
             return;
         };
@@ -2464,18 +2699,32 @@ impl RubriqueApp {
             }
             // Enter starts a new line in the note, so Cmd+Enter saves.
             let save_keys = ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::Enter));
-            let ((), (save, cancel)) = alert::button_row(
+            let (record, (save, cancel)) = alert::button_row(
                 ui,
-                |_| (),
+                |ui| {
+                    draft.existing.is_none()
+                        && can_record
+                        && icon_text_button(ui, Icon::Mic, "Record voice note", "Record from your microphone", false)
+                            .clicked()
+                },
                 |ui| {
                     let save = alert::button(ui, "Save note", ButtonKind::Primary, true).on_hover_text("Cmd+Enter");
                     let cancel = alert::button(ui, "Cancel", ButtonKind::Secondary, false);
                     (save.clicked() || save_keys, cancel.clicked())
                 },
             );
-            (save || alert::enter_for_default(ui), cancel)
+            (save || alert::enter_for_default(ui), cancel, record)
         });
-        let (save, cancel) = modal.inner;
+        let (save, cancel, record) = modal.inner;
+        if record && let Some(mut draft) = self.note_draft.take() {
+            if let Err(error) = self.record_voice_note(&draft) {
+                draft.error = Some(error);
+                self.note_draft = Some(draft);
+            } else {
+                preview_selection::clear(ctx);
+            }
+            return;
+        }
         if cancel || modal.should_close() {
             self.note_draft = None;
             return;
@@ -2499,10 +2748,15 @@ impl RubriqueApp {
         let OpenFile::Text { document, .. } = &self.open_file else {
             return;
         };
+        let source_revision = document.revision();
         let notes = find_notes(&document.text);
+        let has_text_notes = notes.iter().any(|note| matches!(note.content, NoteContent::Text(_)));
+        let voice_folder =
+            document.path.parent().filter(|_| !document.is_encrypted() && !crate::remote::is_mirror(&document.path));
         let mut edit = None;
         let mut delete = None;
         let mut resolve = None;
+        let mut playback = None;
         let mut stop = false;
         let busy = self.ai_busy();
         let all_state = self.resolving_state(&ask::Resolving::All);
@@ -2510,15 +2764,14 @@ impl RubriqueApp {
             notes.iter().map(|note| self.resolving_state(&ask::Resolving::One(note.quote.clone()))).collect();
         egui::Frame::new().inner_margin(egui::Margin::same(12)).show(ui, |ui| {
             if notes.is_empty() {
-                let hint = "No notes in this file. Select text in the preview, then Add note (Cmd+Shift+M).";
-                ui.label(RichText::new(hint).weak().size(11.5));
+                notes_help(ui, self.settings.ai.default_tool.name());
                 return;
             }
             ui.horizontal(|ui| {
                 let count = if notes.len() == 1 { "1 note".to_string() } else { format!("{} notes", notes.len()) };
                 ui.label(RichText::new(count).weak());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.add_enabled_ui(!busy, |ui| {
+                    ui.add_enabled_ui(has_text_notes && !busy, |ui| {
                         let tip = "Ask AI to resolve every note; the answer opens in merge";
                         if icon_text_button(ui, Icon::Sparkle, "Resolve all", tip, false).clicked() {
                             resolve = Some(ask::Resolving::All);
@@ -2537,50 +2790,48 @@ impl RubriqueApp {
                                 .weak()
                                 .size(11.5),
                         );
-                        ui.label(&note.text);
-                        ui.horizontal(|ui| {
-                            if let Some((tool, seconds)) = note_states[index].or(all_state) {
-                                ui.add(egui::Spinner::new().size(11.0));
-                                let working = format!("{} is working · {}", tool.name(), ai::format_elapsed(seconds));
-                                ui.label(RichText::new(working).weak().size(11.5));
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if icon_text_button(ui, Icon::Stop, "Stop", "Stop the tool", false).clicked() {
-                                        stop = true;
-                                    }
-                                });
-                                return;
+                        match &note.content {
+                            NoteContent::Text(text) => {
+                                ui.label(text);
                             }
-                            ui.add_enabled_ui(!busy, |ui| {
-                                let tip = "Ask AI to do what the note says; the answer opens in merge";
-                                if icon_text_button(ui, Icon::Sparkle, "Resolve", tip, false).clicked() {
-                                    resolve = Some(ask::Resolving::One(note.quote.clone()));
+                            NoteContent::Voice(url) => {
+                                if let Some(action) = self.voice.voice_note_playback(ui, voice_folder, url) {
+                                    playback = Some(action);
                                 }
-                            });
-                            if ui.small_button("Edit").clicked() {
-                                edit = Some(index);
                             }
-                            if ui.small_button("Delete").clicked() {
-                                delete = Some(index);
-                            }
-                        });
+                        }
+                        match note_controls(ui, &note.content, note_states[index].or(all_state), busy) {
+                            Some(NoteControl::Resolve) => resolve = Some(ask::Resolving::One(note.quote.clone())),
+                            Some(NoteControl::Stop) => stop = true,
+                            Some(NoteControl::Edit) => edit = Some(index),
+                            Some(NoteControl::Delete) => delete = Some(index),
+                            None => {}
+                        }
                     });
                     ui.add_space(8.0);
                 }
                 notes_help(ui, self.settings.ai.default_tool.name());
             });
         });
+        if let Some(action) = playback {
+            self.memo_action(ui.ctx(), action);
+        }
         if stop {
             self.stop_ai();
         }
         if let Some(which) = resolve {
             self.resolve_notes(ui.ctx(), which);
         }
-        if let Some(index) = edit {
+        if let Some(index) = edit
+            && let NoteContent::Text(text) = &notes[index].content
+        {
             let note = notes[index].clone();
             self.note_draft = Some(NoteDraft {
                 quote: note.quote.clone(),
                 range: None,
-                text: note.text.clone(),
+                source_block: None,
+                source_revision,
+                text: text.clone(),
                 existing: Some(note),
                 error: None,
             });
@@ -2671,6 +2922,8 @@ impl RubriqueApp {
     /// Bottom bar: the git branch, then a recent status message or the open
     /// file's path, mode and stats.
     fn status_bar(&mut self, ui: &mut Ui) {
+        preview_selection::clear_ask_button_rect(ui.ctx());
+        preview_selection::clear_read_aloud_button_rect(ui.ctx());
         let now = ui.input(|input| input.time);
         // Always the height of a row of buttons, also with none (a terminal
         // tab, a status message): the bar sets the bottom of the explorer,
@@ -2708,6 +2961,10 @@ impl RubriqueApp {
 
     /// Path of the open file on the left; mode and editor stats on the right.
     fn document_status(&mut self, ui: &mut Ui) {
+        if matches!(self.open_file, OpenFile::Terminal { .. }) {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.terminal_status(ui));
+            return;
+        }
         let Some(path) = self.open_file.path() else {
             return;
         };
@@ -2724,7 +2981,9 @@ impl RubriqueApp {
             }
             let left = egui::Layout::left_to_right(egui::Align::Center);
             ui.allocate_ui_with_layout(ui.available_size(), left, |ui| {
-                ui.add(egui::Label::new(path_text.as_str()).truncate()).on_hover_text(path_text.as_str());
+                // Secondary to the page, so weaker than the buttons beside it.
+                let path_label = egui::Label::new(egui::RichText::new(path_text.as_str()).weak()).truncate();
+                ui.add(path_label).on_hover_text(path_text.as_str());
             });
         });
     }
@@ -2741,6 +3000,9 @@ impl RubriqueApp {
             "Ask AI about the selection, or the whole file (Cmd+K)",
             self.ask.is_open(),
         );
+        if showing_preview {
+            preview_selection::set_ask_button_rect(ui.ctx(), ask.rect);
+        }
         if ask.clicked() {
             self.check_ai_tools();
             self.load_skills_and_agents();
@@ -2823,7 +3085,11 @@ impl RubriqueApp {
             return;
         }
         let name = self.open_file.path().map(name_text).unwrap_or_default();
-        let Some(choice) = ask_about_unsaved_changes(ctx, &name) else {
+        let body = match &self.open_file {
+            OpenFile::Text { team: Some(team), .. } => team_editor::states::unsaved_changes_text(team),
+            _ => UNSAVED_BODY.to_owned(),
+        };
+        let Some(choice) = ask_about_unsaved_changes(ctx, &name, &body) else {
             return;
         };
         // The question is answered: whatever happens next, stop asking.
@@ -2895,6 +3161,53 @@ fn notes_help(ui: &mut Ui, tool: &str) {
          Resolve sends the file and the note to {tool}; the answer opens in merge."
     );
     ui.label(RichText::new(text).weak().size(11.5));
+}
+
+/// A button on a note card.
+enum NoteControl {
+    Resolve,
+    Stop,
+    Edit,
+    Delete,
+}
+
+/// Show the controls for a written note or a voice note.
+fn note_controls(
+    ui: &mut Ui,
+    content: &NoteContent,
+    resolving: Option<(AiTool, u64)>,
+    busy: bool,
+) -> Option<NoteControl> {
+    if matches!(content, NoteContent::Voice(_)) {
+        return ui
+            .small_button("Remove note")
+            .on_hover_text("Keep the recording file")
+            .clicked()
+            .then_some(NoteControl::Delete);
+    }
+    ui.horizontal(|ui| {
+        if let Some((tool, seconds)) = resolving {
+            ui.add(egui::Spinner::new().size(11.0));
+            let working = format!("{} is working · {}", tool.name(), ai::format_elapsed(seconds));
+            ui.label(RichText::new(working).weak().size(11.5));
+            return ui
+                .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    icon_text_button(ui, Icon::Stop, "Stop", "Stop the tool", false).clicked()
+                })
+                .inner
+                .then_some(NoteControl::Stop);
+        }
+        let resolve = ui.add_enabled_ui(!busy, |ui| {
+            let tip = "Ask AI to do what the note says; the answer opens in merge";
+            icon_text_button(ui, Icon::Sparkle, "Resolve", tip, false).clicked()
+        });
+        let edit = ui.small_button("Edit").clicked();
+        let delete = ui.small_button("Delete").clicked();
+        [(resolve.inner, NoteControl::Resolve), (edit, NoteControl::Edit), (delete, NoteControl::Delete)]
+            .into_iter()
+            .find_map(|(clicked, control)| clicked.then_some(control))
+    })
+    .inner
 }
 
 /// The Markdown of an edited block without the blank lines Enter leaves
@@ -3141,13 +3454,10 @@ fn rename_suggest_button(ui: &mut Ui, waiting: bool) -> bool {
 /// Draw the "unsaved changes" modal for the file `name`. Returns the
 /// answer once the user gives one; Esc, a click outside or Cancel cancel,
 /// and Enter saves.
-fn ask_about_unsaved_changes(ctx: &Context, name: &str) -> Option<UnsavedChoice> {
+fn ask_about_unsaved_changes(ctx: &Context, name: &str, body: &str) -> Option<UnsavedChoice> {
     let modal = alert::show(ctx, "unsaved-changes", UNSAVED_DIALOG_WIDTH, |ui| {
         alert::title(ui, &format!("Save changes to \u{201c}{name}\u{201d}?"));
-        alert::body(
-            ui,
-            "Your edits are not saved yet. Keep for later closes the file and brings them back when you open it again.",
-        );
+        alert::body(ui, body);
         unsaved_choice_buttons(ui)
     });
     let closed = modal.should_close();
@@ -3185,7 +3495,39 @@ fn unsaved_choice_buttons(ui: &mut Ui) -> Option<UnsavedChoice> {
     }
 }
 
+/// Convert Linux Ctrl+wheel input before egui can drop its first delta or clear it on scroll end.
+#[cfg(any(target_os = "linux", test))]
+fn linux_wheel_zoom(input: &mut egui::RawInput, page_height: f32) {
+    use crate::settings::accessibility::ZOOM_GESTURE_STEP;
+
+    // A discrete notch or 15 points of smooth wheel movement is one zoom step.
+    const POINTS_PER_STEP: f32 = 15.0;
+    for event in &mut input.events {
+        let egui::Event::MouseWheel { unit, delta, phase, modifiers, .. } = event else {
+            continue;
+        };
+        if !modifiers.ctrl {
+            continue;
+        }
+        let movement = delta.x + delta.y;
+        let steps = match unit {
+            egui::MouseWheelUnit::Line => movement,
+            egui::MouseWheelUnit::Point => movement / POINTS_PER_STEP,
+            egui::MouseWheelUnit::Page => movement * page_height / POINTS_PER_STEP,
+        };
+        let factor = ZOOM_GESTURE_STEP.powf(steps);
+        if *phase != egui::TouchPhase::Cancel && factor.is_finite() && factor > 0.0 {
+            *event = egui::Event::Zoom(factor);
+        }
+    }
+}
+
 impl eframe::App for RubriqueApp {
+    #[cfg(target_os = "linux")]
+    fn raw_input_hook(&mut self, ctx: &Context, input: &mut egui::RawInput) {
+        linux_wheel_zoom(input, ctx.content_rect().height());
+    }
+
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.handle_window_events(&ctx);
@@ -3205,8 +3547,10 @@ impl eframe::App for RubriqueApp {
         self.handle_shortcuts(&ctx);
         #[cfg(target_os = "macos")]
         self.native_menu(&ctx);
+        self.sync_terminal_full_screen(&ctx);
         // The preview reads the text area zoom while it draws.
         crate::markdown::render::set_page_zoom(self.settings.accessibility.page_scale());
+        crate::markdown::render::set_explorer_folders(&ctx, &self.settings.folders);
         self.poll_disk(&ctx);
         self.poll_drafts(&ctx);
         self.poll_naming();
@@ -3217,7 +3561,9 @@ impl eframe::App for RubriqueApp {
         self.poll_remote();
         self.poll_remote_saves();
         self.poll_pending_sends();
+        self.poll_terminal_sources(&ctx);
         self.poll_agent_sessions(&ctx);
+        self.poll_update(&ctx);
         self.poll_git(&ctx);
 
         let style = ctx.global_style();
@@ -3226,51 +3572,16 @@ impl eframe::App for RubriqueApp {
         // The page fills the whole central area; editor and preview add their own margins.
         let page_frame = egui::Frame::central_panel(&style).fill(page_fill(&style.visuals)).inner_margin(0);
 
-        // macOS has the menus in its own bar at the top of the screen.
-        #[cfg(not(target_os = "macos"))]
-        if self.settings.accessibility.show_menu_bar {
-            egui::Panel::top("menu-bar").frame(bar_frame).show(ui, |ui| self.menu_bar(ui));
-        }
-        egui::Panel::bottom("status-bar").frame(bar_frame).show(ui, |ui| self.status_bar(ui));
-        // Settings open from the menus (the macOS menu bar, or the bar in the
-        // window). Only where that bar is switched off does a gear at the
-        // bottom of the explorer stay, so Settings can still be found.
-        let menu_hidden = cfg!(not(target_os = "macos")) && !self.settings.accessibility.show_menu_bar;
-        egui::Panel::left("explorer").resizable(true).default_size(EXPLORER_DEFAULT_WIDTH).show(ui, |ui| {
-            if menu_hidden {
-                egui::Panel::bottom("explorer-footer").show_separator_line(false).show(ui, |ui| {
-                    ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        let gear = icon_button(ui, Icon::Gear, "Settings", "Settings (Ctrl+,)", self.settings_open);
-                        if gear.clicked() {
-                            self.toggle_settings();
-                        }
-                    });
-                    ui.add_space(2.0);
-                });
-            }
-            self.explorer_panel(ui);
-        });
-        self.right_panel(ui);
-        if self.ask.job.is_some() && self.merging.is_none() {
-            egui::Panel::bottom("ai-output")
-                .resizable(true)
-                .default_size(AI_OUTPUT_HEIGHT)
-                .frame(egui::Frame::side_top_panel(&style).inner_margin(0))
-                .show(ui, |ui| self.ai_output_panel(ui));
-        }
-        if self.helm.panel.is_some() && self.merging.is_none() {
-            egui::Panel::bottom("helm-output")
-                .resizable(true)
-                .default_size(AI_OUTPUT_HEIGHT)
-                .frame(egui::Frame::side_top_panel(&style).inner_margin(0))
-                .show(ui, |ui| self.helm_panel(ui));
+        // A terminal in full screen has the window to itself.
+        if !self.terminal_full_screen.is_showing() {
+            self.panels_around_page(ui, bar_frame);
         }
         self.prepare_find(&ctx);
         egui::CentralPanel::default().frame(page_frame).show(ui, |ui| self.document_area(ui));
         self.handle_dropped_files(&ctx);
         self.open_system_documents(&ctx);
         self.find_bar(&ctx);
+        self.terminal_full_screen_hint(&ctx);
 
         self.ask_dialogs(&ctx);
         self.install_dialog(&ctx);
@@ -3280,8 +3591,11 @@ impl eframe::App for RubriqueApp {
         self.note_dialog(&ctx);
         self.rename_dialog(&ctx);
         self.delete_dialog(&ctx);
+        self.stop_seat_dialog(&ctx);
+        self.seat_setup_dialog(&ctx);
         self.open_path_dialog(&ctx);
         self.clone_repo_dialog(&ctx);
+        self.new_team_dialog(&ctx);
         self.add_remote_dialog(&ctx);
         self.secret_dialog(&ctx);
         self.update_title(&ctx);
@@ -3304,6 +3618,135 @@ mod tests {
     use crate::markdown::blocks::parse_source_blocks;
     use eframe::egui::{Context, Event, Key, Modifiers, RawInput};
 
+    #[test]
+    fn removing_the_last_folder_leaves_the_explorer_empty() {
+        let folder = std::env::temp_dir().join("rubrique-remove-last-folder-test");
+        let ctx = Context::default();
+        let mut app = super::RubriqueApp::new(&ctx, crate::settings::Settings::default(), vec![folder.clone()], None);
+        app.request(super::GuardedAction::RemoveRoot(folder));
+        assert!(app.roots.is_empty());
+        assert_eq!(app.settings.folders, Vec::<std::path::PathBuf>::new());
+    }
+
+    #[test]
+    fn linux_ctrl_wheel_zooms_on_the_first_event() {
+        use eframe::egui::{InputState, MouseWheelSource, MouseWheelUnit, TouchPhase, vec2};
+
+        let ctx = Context::default();
+        let mut gesture = super::ZoomGesture::default();
+        let mut steps = 0;
+        let modifiers = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
+        let wheel = |unit, delta, phase, modifiers| Event::MouseWheel {
+            unit,
+            delta,
+            phase,
+            source: MouseWheelSource::Unknown,
+            modifiers,
+        };
+        let frames = [
+            (
+                vec![
+                    wheel(MouseWheelUnit::Point, vec2(0.0, 15.0), TouchPhase::Start, modifiers),
+                    wheel(MouseWheelUnit::Point, vec2(0.0, 0.0), TouchPhase::End, modifiers),
+                ],
+                1,
+                false,
+            ),
+            (vec![wheel(MouseWheelUnit::Line, vec2(0.0, -1.0), TouchPhase::Move, modifiers)], 0, false),
+            (vec![wheel(MouseWheelUnit::Line, vec2(0.0, 1.0), TouchPhase::Move, Modifiers::NONE)], 0, true),
+        ];
+        for (events, expected_steps, scrolls) in frames {
+            let mut input = RawInput { events, ..Default::default() };
+            super::linux_wheel_zoom(&mut input, 700.0);
+            ctx.run_ui(input, |ui| {
+                steps += gesture.direction(ui.input(InputState::zoom_delta));
+                assert_eq!(ui.input(|input| input.smooth_scroll_delta.y > 0.0), scrolls);
+            })
+            .drop_without_applying_deltas();
+            assert_eq!(steps, expected_steps);
+        }
+    }
+
+    #[test]
+    fn status_bar_ask_opens_prompt_for_preview_selection() {
+        click_preview_action("Ask", "1 line selected");
+    }
+
+    #[test]
+    fn read_aloud_opens_setup_for_preview_selection() {
+        click_preview_action("Read aloud", "Phonon 31M English");
+    }
+
+    /// Drag across a Markdown heading, click a selection action and check its result.
+    fn click_preview_action(action: &str, expected: &str) {
+        use eframe::egui::{self, PointerButton, Rect, pos2, vec2};
+        use eframe::{App, Frame};
+
+        let path = std::env::temp_dir().join("rubrique-ask-selection-test").join("note.md");
+        let text = "# Example heading";
+        let document = super::Document::missing(&path, text.to_owned(), text.to_owned(), None);
+        let ctx = Context::default();
+        let mut app = super::RubriqueApp::new(&ctx, crate::settings::Settings::default(), vec![], None);
+        app.add_tab(super::OpenFile::Text {
+            document,
+            preview: None,
+            delimited: None,
+            disk_notice: None,
+            editor: None,
+            source: false,
+            team: None,
+        });
+        #[cfg(target_os = "macos")]
+        {
+            app.native_menu = super::native_menu::NativeMenuState::Failed;
+        }
+        let mut frame = Frame::_new_kittest();
+        let mut draw = |events| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1100.0, 700.0))),
+                events,
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| app.ui(ui, &mut frame))
+        };
+        draw(vec![]).drop_without_applying_deltas();
+        let text_bounds = |output: &egui::FullOutput, label| {
+            output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == label => Some(text.visual_bounding_rect()),
+                    _ => None,
+                })
+                .expect("visible label")
+        };
+        let pointer_button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let output = draw(vec![]);
+        let heading = text_bounds(&output, "Example heading");
+        output.drop_without_applying_deltas();
+        let start = pos2(heading.left(), heading.center().y);
+        let end = heading.center();
+        draw(vec![Event::PointerMoved(start)]).drop_without_applying_deltas();
+        draw(vec![pointer_button(start, true)]).drop_without_applying_deltas();
+        draw(vec![Event::PointerMoved(end)]).drop_without_applying_deltas();
+        draw(vec![pointer_button(end, false)]).drop_without_applying_deltas();
+        let output = draw(vec![]);
+        let button = text_bounds(&output, action).center();
+        output.drop_without_applying_deltas();
+        draw(vec![Event::PointerMoved(button)]).drop_without_applying_deltas();
+        for pressed in [true, false] {
+            draw(vec![pointer_button(button, pressed)]).drop_without_applying_deltas();
+        }
+        let output = draw(vec![]);
+        text_bounds(&output, expected);
+        output.drop_without_applying_deltas();
+    }
+
     /// One frame of the "unsaved changes" dialog with `keys` pressed.
     fn unsaved_answer(ctx: &Context, keys: &[Key]) -> Option<UnsavedChoice> {
         let events = keys
@@ -3318,7 +3761,7 @@ mod tests {
             .collect();
         let mut answer = None;
         let mut output = ctx.run_ui(RawInput { events, ..Default::default() }, |ui| {
-            answer = ask_about_unsaved_changes(ui.ctx(), "todo.md");
+            answer = ask_about_unsaved_changes(ui.ctx(), "todo.md", crate::app::UNSAVED_BODY);
         });
         // Fonts are uploaded as textures; a test has no painter to take them.
         output.textures_delta.clear();

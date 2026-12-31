@@ -1,6 +1,6 @@
 [package]
 name = "rubrique"
-version = "1.5.1"
+version = "1.16.0"
 edition = "2024"
 description = "A fast editor, agentic on demand."
 license = "MIT"
@@ -11,14 +11,15 @@ keywords = ["editor", "markdown", "ai", "agents", "egui"]
 categories = ["text-editors", "gui"]
 # Minimum supported Rust (MSRV), matching the README.
 rust-version = "1.95"
-# Files in the crates.io package: the sources, what they embed (window icons
-# and the built-in themes), and the docs crates.io shows. Packaging, CI,
+# Files in the crates.io package: the sources, what they embed (window icons,
+# the interface font and the built-in themes), and the docs crates.io shows. Packaging, CI,
 # screenshots and agent notes stay on GitHub.
 include = [
     "/Cargo.toml",
     "/src",
     "/assets/icon/rubrique-256.png",
     "/assets/icon/linux/rubrique-256.png",
+    "/assets/fonts",
     "/themes",
     "/README.md",
     "/CHANGELOG.md",
@@ -29,7 +30,7 @@ include = [
 # GUI toolkit. Default features trimmed to the OpenGL
 # backend (lighter than wgpu), clipboard, link opening, the Linux backends,
 # and system fonts for characters the bundled fonts lack (✔, emoji, CJK).
-eframe = { version = "0.37.0", default-features = false, features = [
+eframe = { version = "0.38.0", default-features = false, features = [
     "glow",
     "clipboard",
     "links",
@@ -38,19 +39,21 @@ eframe = { version = "0.37.0", default-features = false, features = [
     "wayland",
     "x11",
 ] }
-egui_extras = { version = "0.37.0", default-features = false, features = ["file", "image", "gif", "webp"] }
+# Already used by eframe for text and images. Use its native file clipboard too.
+arboard = { version = "3.7", default-features = false }
+egui_extras = { version = "0.38.0", default-features = false, features = ["file", "image", "gif", "webp"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico"] }
 # Native "choose a folder" window for adding explorer folders. On Linux it
 # uses the desktop's XDG portal, so no GTK libraries are needed.
 rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
-# Atomic, no-overwrite moves on macOS and Linux.
-rustix = { version = "1.1.6", features = ["fs"] }
+# Atomic, no-overwrite moves on macOS and Linux, and the user id for the
+# Linux Trash on other drives.
+rustix = { version = "1.1.6", features = ["fs", "process"] }
 # Microphone and speakers for voice memos: CoreAudio on macOS, ALSA on Linux
 # (which reaches PipeWire and PulseAudio through their ALSA plugins). macOS
 # has no built-in command-line recorder, so running one would mean asking
 # people to install ffmpeg first. WAV files and resampling are our own code.
 cpal = "0.18.2"
-ptts = { version = "=0.7.1", default-features = false, features = ["hf"] }
 sha2 = "0.11"
 tempfile = "3.27"
 # Encrypted scratches and the app PIN: XChaCha20-Poly1305 for the files,
@@ -62,30 +65,31 @@ zeroize = "1"
 # Random salts and nonces from the operating system (already used by the
 # two crates above; named here so the source is explicit).
 getrandom = "0.4"
-# "Delete" in the explorer moves local files to the system Trash (macOS
-# Finder Trash, the freedesktop.org trash on Linux), so a delete can be undone.
-trash = "5.3"
 # The user's text highlight rules (Settings → Appearance) are regular
 # expressions. This crate matches in linear time, so no pattern can hang the
 # editor on a long line.
 regex = "1.13.1"
-# "Import from Sublime Text" reads its session file, which is JSON; the
-# Chromium HTML preview talks JSON to the browser too.
-serde_json = "1.0.154"
-# Read-only previews of tables, PDF pages and Office documents.
-csv = "1.4"
-calamine = "0.38"
-hayro = "0.9"
-quick-xml = "0.42"
-zip = { version = "9.7", default-features = false, features = ["deflate"] }
-rclip-rtf = { version = "0.1", features = ["codepage"] }
-# The Chromium HTML preview gets the page's picture as base64 text.
-base64 = "0.22"
+# Inflates ZIP entries for Office and OpenDocument previews (already built for
+# PNG). ZIP, XML, spreadsheets, CSV and RTF are our own code; PDF pages are
+# drawn by the system (Core Graphics on macOS, poppler-utils on Linux).
+miniz_oxide = "0.9"
+# The OpenRig team editor saves a rig spec (YAML) by editing it in place,
+# so comments, key order and the fields the form does not show stay as written.
+yaml-edit = { version = "0.3.6", default-features = false }
 
-# The menu bar at the top of the screen on macOS (File, View, Settings), in
-# place of the menu bar drawn inside the window on other systems.
 [target.'cfg(target_os = "macos")'.dependencies]
-muda = { version = "0.21.2", default-features = false }
+# The menu bar at the top of the screen on macOS (File, View, Settings), in
+# place of the menu bar drawn inside the window on other systems. AppKit is
+# already in the tree through winit; only these classes are turned on.
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSApplication",
+    "NSCell",
+    "NSEvent",
+    "NSMenu",
+    "NSMenuItem",
+    "NSResponder",
+] }
 # Touch ID for encrypted scratches: the scratch key goes into the data
 # protection keychain behind the fingerprint (security-framework, a safe
 # wrapper over the Security framework), and LocalAuthentication says whether
@@ -97,17 +101,33 @@ objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = [
     "std",
     "NSString",
+    "NSDictionary",
     "NSAppleEventDescriptor",
     "NSAppleEventManager",
     "NSNotification",
     "NSURL",
 ] }
 objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "LAContext"] }
+# PDF previews through Core Graphics (both crates are already in the tree
+# through winit; only the PDF and bitmap parts are added).
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes", "CFData"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = [
+    "std",
+    "CGBitmapContext",
+    "CGColorSpace",
+    "CGContext",
+    "CGDataProvider",
+    "CGImage",
+    "CGPDFDocument",
+    "CGPDFPage",
+] }
 
 # Lint levels from the Rust guide. `unsafe_code` is `deny` rather than
-# `forbid` because date.rs needs one FFI call (`localtime_r`) and
-# touch_id/macos.rs a few Objective-C calls; each use carries a narrow
-# `#[expect(unsafe_code, reason = ...)]`.
+# `forbid` because a few places need it: the `localtime_r` call in date.rs,
+# `set_var` in shell_path.rs, the Core Graphics bitmap in the PDF preview,
+# and Objective-C calls on macOS (menu bar, open documents, Touch ID). Each
+# use carries a narrow `#[expect(unsafe_code, reason = ...)]`; search for it
+# to list them.
 [lints.rust]
 unsafe_code = "deny"
 
@@ -117,18 +137,6 @@ unwrap_used = "warn"
 dbg_macro = "warn"
 allow_attributes_without_reason = "warn"
 undocumented_unsafe_blocks = "warn"
-
-# Temporary manifest patches for the offline Phonon runtime. See vendor/phonon/README.md.
-[patch.crates-io]
-pulp = { path = "vendor/phonon/pulp" }
-tokenizers = { path = "vendor/phonon/tokenizers" }
-xn-gemm = { path = "vendor/phonon/xn-gemm" }
-xn-gemm-c32 = { path = "vendor/phonon/xn-gemm-c32" }
-xn-gemm-c64 = { path = "vendor/phonon/xn-gemm-c64" }
-xn-gemm-common = { path = "vendor/phonon/xn-gemm-common" }
-xn-gemm-f16 = { path = "vendor/phonon/xn-gemm-f16" }
-xn-gemm-f32 = { path = "vendor/phonon/xn-gemm-f32" }
-xn-gemm-f64 = { path = "vendor/phonon/xn-gemm-f64" }
 
 # Argon2 (scratch password and PIN) is very slow unoptimized; keep debug
 # builds usable.
@@ -149,11 +157,13 @@ panic = "abort"
 maintainer = "witseko"
 section = "editors"
 depends = "$auto, curl, ca-certificates"
-# Terminals run in tmux, which Ubuntu and Debian do not install by default.
-recommends = "tmux"
+# Terminals run in tmux, which Ubuntu and Debian do not install by default;
+# PDF previews use poppler-utils (pdftoppm and pdfinfo).
+recommends = "tmux, poppler-utils"
 extended-description = "A fast editor, agentic on demand. This version edits Markdown and other text, runs Claude Code, Codex, Grok or a local model, and reviews every change in a merge screen."
 assets = [
     ["target/release/rubrique", "usr/bin/", "755"],
+    ["target/release/rubrique-phonon", "usr/bin/", "755"],
     ["packaging/linux/rubrique.desktop", "usr/share/applications/", "644"],
     ["assets/icon/linux/rubrique.svg", "usr/share/icons/hicolor/scalable/apps/rubrique.svg", "644"],
     ["assets/icon/linux/rubrique-64.png", "usr/share/icons/hicolor/64x64/apps/rubrique.png", "644"],

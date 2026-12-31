@@ -101,7 +101,7 @@ pub fn install_dialog(ctx: &Context, offer: &Offer, progress: Option<&Progress>)
         if let Some(command) = offer.recipe.run.as_ref().map(super::InstallCommand::display).filter(|_| !done) {
             alert::body(ui, "Install runs this command:");
             egui::Frame::new()
-                .fill(ui.visuals().code_bg_color)
+                .fill(ui.visuals().code.bg_color)
                 .corner_radius(5)
                 .inner_margin(egui::Margin::symmetric(8, 6))
                 .show(ui, |ui| {

@@ -19,8 +19,8 @@ The original Rust source and licenses come from the crates.io archives.
 | xn-gemm-f64 | 0.20.2 | `2be9f43b557116575751164c7ce2c9e1a7a5bde9e944843bf87ca3314da7eb41` |
 
 When `ptts` can resolve to published dependencies without `paste`, remove
-the corresponding root Cargo patches and update `Cargo.lock`. Run
-`cargo deny --locked --all-features check` and the offline playback test.
+the corresponding patches in `phonon/Cargo.toml` and update `phonon/Cargo.lock`.
+From `phonon/`, run `cargo deny --locked --all-features check` and the offline playback test.
 
 The Security workflow also checks these exact versions against their
 crates.io advisory records. Cargo Deny skips such records for local path

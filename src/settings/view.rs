@@ -16,22 +16,29 @@ use crate::ai::{AiSettings, AiTool, CommandProblem, PROMPT, SYSTEM, check_comman
 use crate::document::highlighting::{HighlightStyle, Syntax, highlighted};
 use crate::install::view::{InstallAction, install_prompt};
 use crate::install::{InstallStatus, Recipe};
-use crate::settings::accessibility::{AccessibilitySettings, EDITOR_FONT_SIZES, PAGE_ZOOM_PERCENTS, TextSize};
+use crate::settings::accessibility::{AccessibilitySettings, PAGE_ZOOM_PERCENTS, TEXT_SIZE_PERCENTS, TEXT_SIZE_STEP};
 use crate::settings::layout::TabPosition;
 use crate::settings::privacy::PrivacySettings;
 use crate::theme::catalog::{ThemeChoice, Themes};
 use crate::theme::code_colors::CodeColors;
 use crate::theme::palette::{Base, Palette, Rgb, Theme};
+use crate::update::Version;
 use crate::voice::VoiceSettings;
 
 mod highlight_rules;
+mod openrig_page;
 mod privacy_page;
 mod skill_list;
+mod updates_page;
 
 use highlight_rules::highlights_section;
 pub use highlight_rules::{HighlightInfo, RuleWriter};
+use openrig_page::openrig_section;
+pub use openrig_page::{OpenRigInfo, RemoteRigRow, RigCheck, rig_host_field};
 use privacy_page::privacy_section;
 use skill_list::{SkillsInfo, skills_section};
+pub use updates_page::UpdateInfo;
+use updates_page::updates_section;
 
 /// Something the user asked for in the settings panel.
 #[derive(Debug)]
@@ -83,8 +90,18 @@ pub enum SettingsAction {
     DownloadPhonon,
     /// Look for tmux again (after installing it in a terminal).
     CheckTerminals,
+    /// Add a remote `OpenRig` rig by SSH host name and check it.
+    AddRemoteRig(String),
+    /// Remove a remote `OpenRig` rig from the list.
+    RemoveRemoteRig(String),
+    /// Log in to a remote `OpenRig` rig and list its seats.
+    CheckRemoteRig(String),
+    /// `OpenRig` was turned on or off.
+    OpenRigToggled,
     /// The Chromium HTML preview was turned on or off, or asked to look again.
     CheckHtmlBrowser,
+    /// Open the active file in the browser's print preview.
+    PrintDocument,
     /// Put this text on the clipboard.
     Copy(String),
     /// A click in an install prompt.
@@ -107,6 +124,10 @@ pub enum SettingsAction {
     RemovePin,
     /// Lock the window now.
     LockNow,
+    /// Ask GitHub for the newest version now.
+    CheckForUpdates,
+    /// Open this release's page in the browser.
+    OpenReleasePage(Version),
     Close,
 }
 
@@ -136,6 +157,7 @@ pub struct VoiceInfo<'a> {
 /// Model status for the Read aloud section.
 #[derive(Clone, Copy, Debug)]
 pub enum ReadAloudInfo<'a> {
+    HelperMissing(&'static str),
     Missing,
     Downloading,
     Installed,
@@ -204,6 +226,16 @@ pub struct ScratchInfo<'a> {
     pub remote: &'a mut crate::remote::RemoteSettings,
 }
 
+/// What the Files group can show and change.
+#[derive(Debug)]
+pub struct FilesInfo<'a> {
+    pub scratch: ScratchInfo<'a>,
+    pub note_marks: &'a mut bool,
+    pub html_preview: HtmlPreviewInfo<'a>,
+    /// The active text file can be sent to the browser's print preview.
+    pub can_print: bool,
+}
+
 const TITLE_SIZE: f32 = 16.0;
 /// Space between theme cards.
 const CARD_GAP: f32 = 10.0;
@@ -254,12 +286,14 @@ pub enum SettingsGroup {
     Skills,
     Agents,
     Terminals,
+    OpenRig,
     VoiceMemos,
     ReadAloud,
+    Updates,
 }
 
 impl SettingsGroup {
-    pub const ALL: [SettingsGroup; 11] = [
+    pub const ALL: [SettingsGroup; 13] = [
         Self::Appearance,
         Self::Highlights,
         Self::Accessibility,
@@ -269,8 +303,10 @@ impl SettingsGroup {
         Self::Skills,
         Self::Agents,
         Self::Terminals,
+        Self::OpenRig,
         Self::VoiceMemos,
         Self::ReadAloud,
+        Self::Updates,
     ];
 
     pub fn name(self) -> &'static str {
@@ -284,8 +320,10 @@ impl SettingsGroup {
             Self::Skills => "Skills",
             Self::Agents => "Agents",
             Self::Terminals => "Terminals",
+            Self::OpenRig => "OpenRig",
             Self::VoiceMemos => "Voice memos",
             Self::ReadAloud => "Read aloud",
+            Self::Updates => "Updates",
         }
     }
 }
@@ -330,14 +368,14 @@ pub fn show_settings(
     appearance: AppearanceInfo,
     highlight: HighlightInfo,
     accessibility: &mut AccessibilitySettings,
-    scratch: ScratchInfo,
-    note_marks: &mut bool,
+    files: FilesInfo,
     privacy: PrivacyInfo,
     ai: AiInfo,
     voice: VoiceInfo,
     read_aloud: ReadAloudInfo,
     terminals: TerminalsInfo,
-    html_preview: HtmlPreviewInfo,
+    openrig: OpenRigInfo,
+    updates: UpdateInfo,
 ) -> Option<SettingsAction> {
     let mut action = None;
     let (outer, _) = ui.allocate_exact_size(window_size(ui.ctx()), Sense::hover());
@@ -380,7 +418,7 @@ pub fn show_settings(
                     SettingsGroup::Appearance => appearance_section(ui, appearance),
                     SettingsGroup::Highlights => highlights_section(ui, highlight),
                     SettingsGroup::Accessibility => accessibility_section(ui, accessibility),
-                    SettingsGroup::Files => files_section(ui, scratch, note_marks, html_preview),
+                    SettingsGroup::Files => files_section(ui, files),
                     SettingsGroup::Privacy => privacy_section(ui, privacy),
                     SettingsGroup::Ai => ai_section(ui, ai),
                     SettingsGroup::Skills => {
@@ -392,8 +430,10 @@ pub fn show_settings(
                         agents_section(ui, settings, agents, agents_folder)
                     }
                     SettingsGroup::Terminals => terminals_section(ui, terminals),
+                    SettingsGroup::OpenRig => openrig_section(ui, openrig),
                     SettingsGroup::VoiceMemos => voice_section(ui, voice),
                     SettingsGroup::ReadAloud => read_aloud_section(ui, read_aloud),
+                    SettingsGroup::Updates => updates_section(ui, updates),
                 };
                 if picked.is_some() {
                     action = picked;
@@ -410,6 +450,10 @@ fn read_aloud_section(ui: &mut Ui, model: ReadAloudInfo<'_>) -> Option<SettingsA
     ui.label("Select text and click Read aloud in the status bar. Speech runs offline after the model download.");
     ui.add_space(8.0);
     match model {
+        ReadAloudInfo::HelperMissing(message) => {
+            ui.label(message);
+            return None;
+        }
         ReadAloudInfo::Installed => {
             ui.label("Model installed");
             return None;
@@ -507,30 +551,26 @@ fn appearance_section(ui: &mut Ui, appearance: AppearanceInfo) -> Option<Setting
     action
 }
 
-/// Accessibility: text size, editor font size, line wrapping, motion and focus outlines.
+/// Accessibility: text size, text area zoom, line wrapping, motion and focus outlines.
 fn accessibility_section(ui: &mut Ui, settings: &mut AccessibilitySettings) -> Option<SettingsAction> {
     let mut changed = false;
     ui.label(RichText::new("Text size").strong());
-    ui.label(RichText::new("Scales the whole window. Cmd/Ctrl + plus, minus and 0 change it too.").weak());
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        for size in TextSize::ALL {
-            let percent = format!("{}%", (size.scale() * 100.0).round());
-            changed |= ui.selectable_value(&mut settings.text_size, size, size.name()).on_hover_text(percent).changed();
-        }
-    });
+    ui.label(RichText::new("Everything in the window: menus, file list, tabs and the page. Cmd/Ctrl + plus, minus and 0 change it too.").weak());
+    let text_size =
+        egui::Slider::new(&mut settings.text_size, TEXT_SIZE_PERCENTS).step_by(f64::from(TEXT_SIZE_STEP)).suffix("%");
+    let text_size = ui.add(text_size);
+    // The new size moves this slider under the pointer, so a drag applies when it ends.
+    changed |= text_size.drag_stopped() || (text_size.changed() && !text_size.dragged());
 
     ui.add_space(6.0);
     ui.separator();
-    ui.label(RichText::new("Editor font size").strong());
-    ui.label(RichText::new("The Markdown editor and other monospace text, before the text size.").weak());
-    let slider = egui::Slider::new(&mut settings.editor_font_size, EDITOR_FONT_SIZES).suffix(" pt");
-    changed |= ui.add(slider).changed();
-    ui.add_space(4.0);
     ui.label(RichText::new("Text area zoom").strong());
     ui.label(
-        RichText::new("Zooms only the editor and the preview. Cmd/Ctrl + Alt + plus, minus and 0, or Cmd/Ctrl + wheel over the text.")
-            .weak(),
+        RichText::new(
+            "The page you read or write: the source editor and the preview together. Menus, file list and tabs \
+             keep their size. Cmd/Ctrl + Alt + plus, minus and 0, or Cmd/Ctrl + wheel over the text.",
+        )
+        .weak(),
     );
     let zoom = egui::Slider::new(&mut settings.page_zoom, PAGE_ZOOM_PERCENTS).suffix("%");
     changed |= ui.add(zoom).changed();
@@ -567,14 +607,20 @@ fn accessibility_section(ui: &mut Ui, settings: &mut AccessibilitySettings) -> O
     changed.then_some(SettingsAction::AccessibilityChanged)
 }
 
-/// Files: where scratch files go, and the explorer's note marker.
-fn files_section(
-    ui: &mut Ui,
-    scratch: ScratchInfo,
-    note_marks: &mut bool,
-    html_preview: HtmlPreviewInfo,
-) -> Option<SettingsAction> {
+/// Files: printing, the explorer, HTML preview, scratches and remote folders.
+fn files_section(ui: &mut Ui, files: FilesInfo<'_>) -> Option<SettingsAction> {
+    let FilesInfo { scratch, note_marks, html_preview, can_print } = files;
     let mut action = None;
+    if ui
+        .add_enabled(can_print, egui::Button::new("Print active file…"))
+        .on_hover_text("Open the browser’s print dialog with the current text")
+        .on_disabled_hover_text("Open a text file or an unencrypted scratch to print")
+        .clicked()
+    {
+        action = Some(SettingsAction::PrintDocument);
+    }
+    ui.add_space(6.0);
+    ui.separator();
     ui.label(RichText::new("Explorer").strong());
     ui.checkbox(note_marks, "Mark files that have notes")
         .on_hover_text("A small speech bubble before the name of a Markdown file with notes");
@@ -760,7 +806,7 @@ fn choice_name(choice: Option<AiTool>) -> &'static str {
 }
 
 /// The outlined box around the tool rows; the rows draw their own separators.
-fn list_frame(ui: &mut Ui, add_rows: impl FnOnce(&mut Ui)) {
+pub(crate) fn list_frame(ui: &mut Ui, add_rows: impl FnOnce(&mut Ui)) {
     egui::Frame::new().stroke(ui.visuals().widgets.noninteractive.bg_stroke).corner_radius(LIST_RADIUS).show(
         ui,
         |ui| {
@@ -837,7 +883,7 @@ fn status_mark(ui: &mut Ui, found: bool) {
 }
 
 /// A small tag on a tool row: "Ask" or "Summaries".
-fn tag(ui: &mut Ui, text: &str) {
+pub(crate) fn tag(ui: &mut Ui, text: &str) {
     egui::Frame::new()
         .fill(ui.visuals().selection.bg_fill)
         .corner_radius(TAG_RADIUS)
@@ -1339,7 +1385,7 @@ fn voice_section(ui: &mut Ui, voice: VoiceInfo) -> Option<SettingsAction> {
 }
 
 /// A text field's outlined box; a warning border when `warn`.
-fn field_box(ui: &mut Ui, visuals: &egui::Visuals, warn: bool, add: impl FnOnce(&mut Ui)) {
+pub(crate) fn field_box(ui: &mut Ui, visuals: &egui::Visuals, warn: bool, add: impl FnOnce(&mut Ui)) {
     let border = if warn { Stroke::new(1.0, visuals.warn_fg_color) } else { visuals.widgets.noninteractive.bg_stroke };
     egui::Frame::new()
         .fill(visuals.text_edit_bg_color())

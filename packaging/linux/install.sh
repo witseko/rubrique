@@ -6,6 +6,7 @@ prefix="${1:-$HOME/.local}"
 here="$(cd "$(dirname "$0")" && pwd)"
 
 install -Dm755 "$here/bin/rubrique" "$prefix/bin/rubrique"
+install -Dm755 "$here/bin/rubrique-phonon" "$prefix/bin/rubrique-phonon"
 install -Dm644 "$here/share/applications/rubrique.desktop" "$prefix/share/applications/rubrique.desktop"
 for icon in "$here"/share/icons/hicolor/*/apps/rubrique.png; do
     [ -f "$icon" ] || continue

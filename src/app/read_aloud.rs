@@ -1,16 +1,13 @@
 //! Download the Phonon checkpoint on request and read selected text offline.
 
 use std::borrow::Cow;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::Duration;
 
 use eframe::egui::{Context, Ui};
-use ptts::checkpoint::{Checkpoint, ResolveOptions};
-use ptts::preprocess::Lang;
-use ptts::synth::{DeviceKind, Quant, Synth};
 
 use super::{OpenFile, RubriqueApp, char_to_byte};
 use crate::document::{preview_selection, view::editor_selection};
@@ -20,13 +17,11 @@ use crate::settings::view::{ReadAloudInfo, SettingsGroup};
 use crate::voice::{audio::Player, wav::Audio};
 
 const MAX_SELECTION_CHARS: usize = 400;
-const MAX_AUDIO_SECONDS: usize = 120;
 const REPAINT_INTERVAL: Duration = Duration::from_millis(50);
 
-/// Model cache and current speech in this window.
+/// Model download and current speech in this window.
 #[derive(Default)]
 pub(super) struct ReadAloud {
-    model: Option<Synth>,
     state: Speech,
     download: Option<Receiver<Result<(), String>>>,
     download_error: Option<String>,
@@ -38,7 +33,7 @@ impl std::fmt::Debug for ReadAloud {
     }
 }
 
-/// Synthesis owns the model until the worker returns it.
+/// Only one selection can be generated or played at a time.
 #[derive(Default)]
 enum Speech {
     #[default]
@@ -50,13 +45,13 @@ enum Speech {
 /// A stopped job keeps its place until the worker has released its stream.
 struct Generation {
     cancelled: Arc<AtomicBool>,
-    result: Receiver<(Option<Synth>, Result<Audio, String>)>,
+    result: Receiver<Result<Audio, String>>,
 }
 
 impl ReadAloud {
-    /// Load the model if needed and synthesize off the UI thread.
+    /// Verify the model and synthesize off the UI thread.
     fn start(&mut self, ctx: &Context, text: String, model_dir: PathBuf) -> Result<(), String> {
-        let model = self.model.take();
+        let helper = phonon::helper_path()?;
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = Arc::clone(&cancelled);
         let (sender, result) = mpsc::channel();
@@ -64,14 +59,8 @@ impl ReadAloud {
         std::thread::Builder::new()
             .name("read-aloud".into())
             .spawn(move || {
-                let completed = match model.map_or_else(|| load_model(&model_dir), Ok) {
-                    Ok(model) => {
-                        let audio = generate(&model, &text, &worker_cancelled);
-                        (Some(model), audio)
-                    }
-                    Err(error) => (None, Err(error)),
-                };
-                let _ = sender.send(completed);
+                let result = phonon::speak(&helper, &model_dir, &text, &worker_cancelled);
+                let _ = sender.send(result);
                 ctx.request_repaint();
             })
             .map_err(|error| format!("Could not start Read aloud: {error}"))?;
@@ -93,9 +82,8 @@ impl ReadAloud {
         match &self.state {
             Speech::Idle => {}
             Speech::Generating(job) => match job.result.try_recv() {
-                Ok((model, audio)) => {
+                Ok(audio) => {
                     let cancelled = job.cancelled.load(Ordering::Relaxed);
-                    self.model = model;
                     self.state = Speech::Idle;
                     if !cancelled {
                         self.state = Speech::Playing(play(audio?)?);
@@ -126,6 +114,8 @@ impl ReadAloud {
     pub(super) fn info(&self) -> ReadAloudInfo<'_> {
         if self.download.is_some() {
             ReadAloudInfo::Downloading
+        } else if let Err(message) = phonon::helper_path() {
+            ReadAloudInfo::HelperMissing(message)
         } else if phonon_model_folder().is_some_and(|folder| phonon::is_installed(&folder)) {
             ReadAloudInfo::Installed
         } else if let Some(error) = self.download_error.as_deref() {
@@ -202,7 +192,7 @@ impl RubriqueApp {
         let OpenFile::Text { document, .. } = &self.open_file else {
             return None;
         };
-        if document.is_encrypted() || self.merging.is_some() || self.block_edit.is_some() {
+        if self.app_locked() || document.is_encrypted() || self.merging.is_some() || self.block_edit.is_some() {
             return None;
         }
         let text = if self.showing_any_preview() {
@@ -220,7 +210,7 @@ impl RubriqueApp {
     /// Open model setup if needed, or play the selection from the local model.
     fn start_read_aloud(&mut self, ctx: &Context, text: String) -> Result<(), String> {
         let model_dir = phonon_model_folder().ok_or("Could not find the settings folder for Phonon")?;
-        if self.read_aloud.model.is_none() && !phonon::is_installed(&model_dir) {
+        if phonon::helper_path().is_err() || !phonon::is_installed(&model_dir) {
             self.settings_group = SettingsGroup::ReadAloud;
             self.settings_open = true;
             return Ok(());
@@ -273,48 +263,6 @@ fn validate_selection(text: &str) -> Result<&str, String> {
     Ok(text)
 }
 
-/// Read the English q8 checkpoint and its default preset voice from disk.
-fn load_model(path: &Path) -> Result<Synth, String> {
-    phonon::verify(path).map_err(|error| {
-        format!("Could not verify Phonon: {error}. Move {} and download the model again.", path.display())
-    })?;
-    let options = ResolveOptions { quant: Quant::Q80, weights: Some("model.q8.gguf") };
-    let checkpoint = Checkpoint::resolve(path, options).map_err(|_| "Could not read the local Phonon checkpoint")?;
-    let mut model = checkpoint
-        .builder(Lang::En)
-        .device(DeviceKind::Cpu)
-        .build()
-        .map_err(|_| "Could not load the local Phonon model")?;
-    model
-        .add_voice_file("default", &path.join("default-voice.safetensors"))
-        .map_err(|_| "Could not load the local Phonon voice")?;
-    Ok(model)
-}
-
-/// Buffer one short selection. Dropping the stream cancels its worker threads.
-fn generate(model: &Synth, text: &str, cancelled: &AtomicBool) -> Result<Audio, String> {
-    let sample_rate = model.sample_rate();
-    let sample_limit = sample_rate as usize * MAX_AUDIO_SECONDS;
-    let mut samples = Vec::new();
-    if !cancelled.load(Ordering::Relaxed) {
-        let stream = model.stream(text).map_err(|_| "Could not start Phonon speech synthesis")?;
-        for chunk in stream {
-            if cancelled.load(Ordering::Relaxed) {
-                break;
-            }
-            let chunk = chunk.map_err(|_| "Phonon could not finish generating speech")?;
-            if chunk.len() > sample_limit.saturating_sub(samples.len()) {
-                return Err("Phonon speech exceeded the playback limit".into());
-            }
-            samples.extend(chunk);
-        }
-    }
-    if samples.is_empty() {
-        return Err("Phonon returned no speech".into());
-    }
-    Ok(Audio { sample_rate, samples })
-}
-
 /// Send the generated samples to the same output player as voice memos.
 fn play(audio: Audio) -> Result<Player, String> {
     let player = Player::new(audio)?;
@@ -337,7 +285,51 @@ mod tests {
 
     #[test]
     fn reports_a_missing_checkpoint() {
-        assert!(load_model(Path::new("/dev/null")).is_err());
+        assert!(phonon::verify(std::path::Path::new("/dev/null")).is_err());
+    }
+
+    #[test]
+    fn lock_stops_a_pending_reading() {
+        let ctx = Context::default();
+        let mut app = RubriqueApp::new(&ctx, crate::settings::Settings::default(), vec![], None);
+        app.settings.privacy.pin_hash = Some("test".into());
+        let (_sender, result) = mpsc::channel();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        app.read_aloud.state = Speech::Generating(Generation { cancelled: Arc::clone(&cancelled), result });
+        app.lock_app();
+        assert!(app.app_locked());
+        assert!(cancelled.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn encrypted_documents_do_not_expose_selected_text() {
+        use eframe::egui::{
+            Id, TextEdit,
+            text::{CCursor, CCursorRange},
+        };
+        let ctx = Context::default();
+        let mut app = RubriqueApp::new(&ctx, crate::settings::Settings::default(), vec![], None);
+        let path = std::path::Path::new("note.txt");
+        let text = "Selected";
+        let (vault, _) = crate::crypto::Vault::create("test");
+        for key in [None, Some(Arc::new(vault))] {
+            let encrypted = key.is_some();
+            let document = crate::document::text_file::Document::missing(path, text.into(), text.into(), key);
+            app.open_file = OpenFile::Text {
+                document,
+                preview: None,
+                delimited: None,
+                disk_notice: None,
+                editor: None,
+                source: true,
+                team: None,
+            };
+            let id = Id::unique("rubrique-editor");
+            let mut state = TextEdit::load_state(&ctx, id).unwrap_or_default();
+            state.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(0), CCursor::new(text.len()))));
+            state.store(&ctx, id);
+            assert_eq!(app.read_aloud_selection(&ctx).as_deref(), (!encrypted).then_some(text));
+        }
     }
 
     #[test]
@@ -345,12 +337,11 @@ mod tests {
         let (sender, result) = mpsc::channel();
         let mut speech = ReadAloud {
             state: Speech::Generating(Generation { cancelled: Arc::new(AtomicBool::new(false)), result }),
-            model: None,
             download: None,
             download_error: None,
         };
         speech.stop();
-        sender.send((None, Err("discard this result".into()))).map_err(|error| error.to_string())?;
+        sender.send(Err("discard this result".into())).map_err(|error| error.to_string())?;
         speech.poll(&Context::default())?;
         assert!(matches!(speech.state, Speech::Idle));
         Ok(())
@@ -362,35 +353,30 @@ mod tests {
         let model_dir =
             PathBuf::from(std::env::var_os("RUBRIQUE_PHONON_MODEL_DIR").ok_or("Set the test model directory")?);
         let text = "This is Rubrique reading the selected text with a local model.";
-        let cold_started = Instant::now();
-        let model = load_model(&model_dir)?;
-        let loaded = cold_started.elapsed();
-        eprintln!("model load: {} ms", loaded.as_millis());
-        for label in ["cold", "warm", "warm", "warm"] {
-            let started = Instant::now();
-            let audio = generate(&model, text, &AtomicBool::new(false))?;
-            assert!(audio.samples.iter().all(|sample| sample.is_finite()));
-            assert!(audio.samples.iter().any(|sample| sample.abs() > 0.01));
-            let duration = crate::voice::wav::count(audio.samples.len()) / f64::from(audio.sample_rate);
-            let synthesized = started.elapsed();
-            let player = play(audio)?;
-            while player.position_seconds() == 0.0 && started.elapsed() < synthesized + Duration::from_secs(2) {
-                std::thread::sleep(Duration::from_millis(1));
-            }
-            assert!(player.position_seconds() > 0.0, "audio callback did not consume samples");
-            let startup = started.elapsed() + if label == "cold" { loaded } else { Duration::ZERO };
-            eprintln!(
-                "{label}: synthesis {} ms, output started {} ms, {:.2} s audio",
-                synthesized.as_millis(),
-                startup.as_millis(),
-                duration
-            );
-            let deadline = Instant::now() + Duration::from_secs_f64(duration + 2.0);
-            while player.is_playing() && Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(25));
-            }
-            assert!(!player.is_playing(), "audio did not reach the end");
+        let helper = PathBuf::from(std::env::var_os("RUBRIQUE_PHONON_HELPER").ok_or("Set the helper path")?);
+        let started = Instant::now();
+        let audio = phonon::speak(&helper, &model_dir, text, &AtomicBool::new(false))?;
+        assert!(audio.samples.iter().all(|sample| sample.is_finite()));
+        assert!(audio.samples.iter().any(|sample| sample.abs() > 0.01));
+        let duration = crate::voice::wav::count(audio.samples.len()) / f64::from(audio.sample_rate);
+        let synthesized = started.elapsed();
+        let player = play(audio)?;
+        while player.position_seconds() == 0.0 && started.elapsed() < synthesized + Duration::from_secs(2) {
+            std::thread::sleep(Duration::from_millis(1));
         }
+        assert!(player.position_seconds() > 0.0, "audio callback did not consume samples");
+        let startup = started.elapsed();
+        eprintln!(
+            "synthesis {} ms, output started {} ms, {:.2} s audio",
+            synthesized.as_millis(),
+            startup.as_millis(),
+            duration
+        );
+        let deadline = Instant::now() + Duration::from_secs_f64(duration + 2.0);
+        while player.is_playing() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert!(!player.is_playing(), "audio did not reach the end");
         Ok(())
     }
 }

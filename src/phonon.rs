@@ -1,4 +1,6 @@
 //! Install and verify the pinned local Phonon checkpoint.
+mod speech;
+pub use speech::{helper_path, speak};
 
 use std::fmt::Write as _;
 use std::fs::{self, File};

@@ -288,7 +288,7 @@ fn decode(snapshot: &Snapshot) -> SnapshotResult {
 
 /// The picture at the size it was drawn for, scrolling down the page.
 fn show_picture(ui: &mut Ui, shown: &Shown, scale: f32) {
-    let [width, height] = shown.texture.size();
+    let [width, height] = shown.texture.resolution();
     #[expect(clippy::cast_precision_loss, reason = "texture sizes are far below f32 precision limits")]
     let size = vec2(width as f32, height as f32) / scale;
     egui::ScrollArea::both().id_salt(("html-snapshot", &shown.key.path)).auto_shrink([false, false]).show(ui, |ui| {
