@@ -2688,7 +2688,7 @@ dependencies = [
  "egui_extras",
  "getrandom 0.4.3",
  "image",
- "miniz_oxide 0.8.9",
+ "miniz_oxide 0.9.1",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-core-foundation",
