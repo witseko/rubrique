@@ -8,6 +8,8 @@ Until 1.0, a minor version (0.x.0) may change behavior or settings.
 
 ## [Unreleased]
 
+## [1.17.0] - 2026-12-31
+
 ### Added
 
 - **Read aloud.** Download the English Phonon model once in Settings, then
