@@ -317,6 +317,7 @@ impl RubriqueApp {
             return;
         }
         self.lock_scratches();
+        self.read_aloud.stop();
         self.privacy.locked = true;
         self.privacy.dialog = None;
         self.privacy.lock_error = None;

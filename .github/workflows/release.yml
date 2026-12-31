@@ -104,7 +104,9 @@ jobs:
           # No version here: the installer's commit above fixes it.
           tool: cargo-deb
       - name: Build
-        run: cargo build --release --locked
+        run: |
+          cargo build --release --locked
+          cargo build --release --locked --manifest-path phonon/Cargo.toml --target-dir target
       - name: Package
         run: |
           sh packaging/linux/package.sh "${{ needs.plan.outputs.version }}"
@@ -133,8 +135,10 @@ jobs:
         env:
           MACOSX_DEPLOYMENT_TARGET: "11.0"
         run: |
-          cargo build --release --locked --target aarch64-apple-darwin
-          cargo build --release --locked --target x86_64-apple-darwin
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            cargo build --release --locked --target "$target"
+            cargo build --release --locked --manifest-path phonon/Cargo.toml --target-dir target --target "$target"
+          done
       # Signing and notarization need the secrets MACOS_CERTIFICATE,
       # MACOS_CERTIFICATE_PASSWORD, APPLE_ID, APPLE_TEAM_ID and APPLE_APP_PASSWORD.
       # Without them (forks, or before setup) the app is ad-hoc signed: macOS

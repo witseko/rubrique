@@ -250,13 +250,39 @@ cargo run --release -- ~/notes
 ```
 
 Before a pull request: `cargo test`, `cargo clippy --all-targets -- -D warnings`,
-`cargo fmt --check`, `cargo deny check`.
+`cargo fmt --check`, `cargo deny --all-features check`.
 
 Releases: a `release X.Y.Z` commit on `main` (changelog section, version in
 `Cargo.toml` and `Cargo.lock`) pushed together with the `rubrique-vX.Y.Z`
 tag; the Release workflow builds the packages and publishes the crate to
 crates.io. Steps in
 [`AGENTS.md`](AGENTS.md), notes in [`CHANGELOG.md`](CHANGELOG.md).
+
+### Read aloud
+
+The macOS and Linux packages include the offline speech helper. If you
+installed Rubrique with Cargo, run the following command from a matching
+source checkout to install the helper beside Rubrique.
+
+```sh
+cargo install --locked --path phonon
+```
+
+For a local development build, use
+`cargo build --locked --manifest-path phonon/Cargo.toml --target-dir target`
+with the same build profile as Rubrique.
+
+Open **Settings → Read aloud** and click **Download model (65 MB)** once.
+Rubrique verifies the English Phonon checkpoint and stores it locally.
+Then select up to 400 characters in the editor or preview and click
+**Read aloud** in the status bar. **Stop reading** cancels generation or
+playback. Playback works offline. The selection goes to the local helper
+through a pipe. Read aloud is unavailable for encrypted documents, during
+merges and while editing a preview block.
+
+On Linux, the model download uses `curl` and system CA certificates.
+The Debian package installs these dependencies. If you use the tarball or
+build from source, install them with your distribution's package manager.
 
 ## License
 

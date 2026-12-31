@@ -54,6 +54,8 @@ rustix = { version = "1.1.6", features = ["fs", "process"] }
 # has no built-in command-line recorder, so running one would mean asking
 # people to install ffmpeg first. WAV files and resampling are our own code.
 cpal = "0.18.2"
+sha2 = "0.11"
+tempfile = "3.27"
 # Encrypted scratches and the app PIN: XChaCha20-Poly1305 for the files,
 # Argon2id to turn the password into a key and to store the PIN, and zeroize
 # to wipe the key from memory on lock. All from the audited RustCrypto set.
@@ -154,12 +156,14 @@ panic = "abort"
 [package.metadata.deb]
 maintainer = "witseko"
 section = "editors"
+depends = "$auto, curl, ca-certificates"
 # Terminals run in tmux, which Ubuntu and Debian do not install by default;
 # PDF previews use poppler-utils (pdftoppm and pdfinfo).
 recommends = "tmux, poppler-utils"
 extended-description = "A fast editor, agentic on demand. This version edits Markdown and other text, runs Claude Code, Codex, Grok or a local model, and reviews every change in a merge screen."
 assets = [
     ["target/release/rubrique", "usr/bin/", "755"],
+    ["target/release/rubrique-phonon", "usr/bin/", "755"],
     ["packaging/linux/rubrique.desktop", "usr/share/applications/", "644"],
     ["assets/icon/linux/rubrique.svg", "usr/share/icons/hicolor/scalable/apps/rubrique.svg", "644"],
     ["assets/icon/linux/rubrique-64.png", "usr/share/icons/hicolor/64x64/apps/rubrique.png", "644"],

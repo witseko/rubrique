@@ -61,9 +61,13 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Check formatting
         if: runner.os == 'Linux'
-        run: cargo fmt --check
+        run: |
+          cargo fmt --check
+          cargo fmt --manifest-path phonon/Cargo.toml --check
       - name: Clippy
-        run: cargo clippy --all-targets --locked -- -D warnings
+        run: |
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo clippy --manifest-path phonon/Cargo.toml --all-targets --locked -- -D warnings
 
   test:
     name: Tests (${{ matrix.os }})
@@ -89,12 +93,23 @@ jobs:
         run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y libxkbcommon-dev libwayland-dev libx11-dev libgl1-mesa-dev libasound2-dev poppler-utils
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Test
-        run: cargo test --locked
+        run: |
+          cargo test --locked
+          cargo test --manifest-path phonon/Cargo.toml --locked
       # Builds the crates.io package as the release would upload it, so a
       # file missing from `include` in Cargo.toml fails here, not at release.
       - name: Check the crates.io package
         if: runner.os == 'Linux'
-        run: cargo publish --dry-run --locked
+        run: |
+          cargo publish --dry-run --locked
+          # A publish dry run can discard its archive after verification.
+          cargo package --locked --no-verify --target-dir "$RUNNER_TEMP/packaged"
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
+          tar -xOf "$RUNNER_TEMP/packaged/package/rubrique-$version.crate" "rubrique-$version/Cargo.lock" > "$RUNNER_TEMP/package.lock"
+          if grep -Fx 'name = "paste"' "$RUNNER_TEMP/package.lock"; then
+            echo "::error::The published lockfile contains paste"
+            exit 1
+          fi
 
   msrv:
     name: Oldest supported Rust (1.95)
@@ -112,4 +127,6 @@ jobs:
         run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y libxkbcommon-dev libwayland-dev libx11-dev libgl1-mesa-dev libasound2-dev
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Build
-        run: cargo check --all-targets --locked
+        run: |
+          cargo check --all-targets --locked
+          cargo check --manifest-path phonon/Cargo.toml --all-targets --locked

@@ -3,3 +3,4 @@
 /docs/videos/out
 __pycache__/
 .pytest_cache/
+/phonon/target

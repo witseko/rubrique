@@ -1,0 +1,25 @@
+[package]
+name = "rubrique-phonon"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[dependencies]
+ptts = { version = "=0.7.1", default-features = false, features = ["hf"] }
+
+[profile.release]
+strip = true
+
+# Temporary manifest patches for the offline Phonon runtime. See vendor/phonon/README.md.
+[patch.crates-io]
+pulp = { path = "../vendor/phonon/pulp" }
+tokenizers = { path = "../vendor/phonon/tokenizers" }
+xn-gemm = { path = "../vendor/phonon/xn-gemm" }
+xn-gemm-c32 = { path = "../vendor/phonon/xn-gemm-c32" }
+xn-gemm-c64 = { path = "../vendor/phonon/xn-gemm-c64" }
+xn-gemm-common = { path = "../vendor/phonon/xn-gemm-common" }
+xn-gemm-f16 = { path = "../vendor/phonon/xn-gemm-f16" }
+xn-gemm-f32 = { path = "../vendor/phonon/xn-gemm-f32" }
+xn-gemm-f64 = { path = "../vendor/phonon/xn-gemm-f64" }

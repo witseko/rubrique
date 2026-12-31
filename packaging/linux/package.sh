@@ -10,6 +10,7 @@ stage="dist/$name"
 
 rm -rf "$stage"
 install -Dm755 "$binary" "$stage/bin/rubrique"
+install -Dm755 "$(dirname "$binary")/rubrique-phonon" "$stage/bin/rubrique-phonon"
 install -Dm644 packaging/linux/rubrique.desktop "$stage/share/applications/rubrique.desktop"
 for size in 64 128 256 512; do
     icon="assets/icon/linux/rubrique-$size.png"

@@ -24,10 +24,12 @@ profile="${MACOS_PROFILE:-}"
 
 rm -rf "$app" "$dmg" "dist/$name.zip"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-lipo -create \
-    target/aarch64-apple-darwin/release/rubrique \
-    target/x86_64-apple-darwin/release/rubrique \
-    -output "$app/Contents/MacOS/rubrique"
+for binary in rubrique rubrique-phonon; do
+    lipo -create \
+        "target/aarch64-apple-darwin/release/$binary" \
+        "target/x86_64-apple-darwin/release/$binary" \
+        -output "$app/Contents/MacOS/$binary"
+done
 # macOS wants the bundle version as plain numbers (1.1.0), so a pre-release
 # suffix (-rc.1) is left out there; file names and the volume keep it.
 plist_version="${version%%-*}"
@@ -69,12 +71,15 @@ if [ -n "$identity" ]; then
     fi
     # Hardened runtime and a secure timestamp: both needed for notarization.
     # The entitlements let the hardened runtime use the microphone.
+    codesign --force --options runtime --timestamp --sign "$identity" "$app/Contents/MacOS/rubrique-phonon"
     codesign --force --options runtime --timestamp \
         --entitlements "$entitlements" --sign "$identity" "$app"
 else
     # Ad-hoc signature: keeps Apple Silicon happy, but Gatekeeper rejects it.
+    codesign --force --sign - "$app/Contents/MacOS/rubrique-phonon"
     codesign --force --sign - "$app"
 fi
+codesign --verify --strict --verbose=2 "$app/Contents/MacOS/rubrique-phonon"
 codesign --verify --strict --verbose=2 "$app"
 
 # The disk image: the app, a link to /Applications and a background with

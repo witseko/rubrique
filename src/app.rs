@@ -30,6 +30,7 @@ mod open_path;
 mod openrig;
 mod printing;
 mod privacy;
+mod read_aloud;
 mod remote;
 mod scratch_paths;
 mod seat_setup;
@@ -467,6 +468,7 @@ pub struct RubriqueApp {
     note_draft: Option<NoteDraft>,
     /// Voice memos: recording, playback, transcription.
     voice: voice::VoiceState,
+    read_aloud: read_aloud::ReadAloud,
     /// Installing missing tools.
     install: install::InstallState,
     /// The HTML preview drawn by a Chromium browser.
@@ -590,6 +592,7 @@ impl RubriqueApp {
             block_changes: changes_panel::ChangesCache::default(),
             note_draft: None,
             voice: voice::VoiceState::default(),
+            read_aloud: read_aloud::ReadAloud::default(),
             install: install::InstallState::default(),
             html_snapshots: html_snapshot::HtmlSnapshots::default(),
             print_folder: None,
@@ -728,6 +731,8 @@ impl RubriqueApp {
         self.block_edit = None;
         self.note_draft = None;
         self.voice.stop_playback();
+        self.read_aloud.stop();
+        preview_selection::clear(&self.repaint);
         crate::document::view::restore_editor_state(&self.repaint, None);
         if let Some(file) = self.load_file(path) {
             self.open_file = file;
@@ -819,6 +824,7 @@ impl RubriqueApp {
         let has_preview = self.open_file.path().is_some_and(has_preview) || self.showing_team_file();
         if has_preview && let OpenFile::Text { source, .. } = &mut self.open_file {
             *source = !*source;
+            preview_selection::clear(&self.repaint);
         }
     }
 
@@ -1393,6 +1399,7 @@ impl RubriqueApp {
 
     /// The settings window's content. Theme picks apply at once.
     fn settings_panel(&mut self, ui: &mut Ui) {
+        let read_aloud = self.read_aloud.info();
         let can_print = self.can_print_document();
         let folder = themes_folder();
         let scratch_folder = self.settings.scratch_folder_or_default();
@@ -1446,6 +1453,7 @@ impl RubriqueApp {
             privacy,
             ai,
             voice,
+            read_aloud,
             terminals,
             openrig,
             self.update.settings_info(&mut self.settings.updates),
@@ -1500,6 +1508,7 @@ impl RubriqueApp {
                 }
             }
             SettingsAction::VoiceCommandChanged => self.check_voice_tool(),
+            SettingsAction::DownloadPhonon => self.download_phonon(ctx),
             SettingsAction::CheckTerminals => self.check_terminals_again(),
             SettingsAction::AddRemoteRig(host) => {
                 if self.openrig.add_remote_rig(ctx, host, &mut self.settings.openrig_rigs) {
@@ -2914,6 +2923,7 @@ impl RubriqueApp {
     /// file's path, mode and stats.
     fn status_bar(&mut self, ui: &mut Ui) {
         preview_selection::clear_ask_button_rect(ui.ctx());
+        preview_selection::clear_read_aloud_button_rect(ui.ctx());
         let now = ui.input(|input| input.time);
         // Always the height of a row of buttons, also with none (a terminal
         // tab, a status message): the bar sets the bottom of the explorer,
@@ -2924,6 +2934,7 @@ impl RubriqueApp {
             // git command appears next to the branch it ran on. Drawn at the
             // same place either way, its menu also stays open over a message.
             self.branch_button(ui);
+            self.read_aloud_button(ui);
             if let Some((message, remaining_seconds)) = self.visible_status_message(now) {
                 ui.label(message);
                 ui.ctx().request_repaint_after(Duration::from_secs_f64(remaining_seconds));
@@ -3522,6 +3533,7 @@ impl eframe::App for RubriqueApp {
         self.handle_window_events(&ctx);
         self.track_activity(&ctx);
         self.poll_touch_id(&ctx);
+        self.poll_read_aloud(&ctx);
         if self.app_locked() {
             // Only the PIN screen; drafts and background work go on.
             self.poll_remote_saves();
@@ -3655,9 +3667,18 @@ mod tests {
         }
     }
 
-    /// Click the real status bar button with a Markdown document open.
     #[test]
     fn status_bar_ask_opens_prompt_for_preview_selection() {
+        click_preview_action("Ask", "1 line selected");
+    }
+
+    #[test]
+    fn read_aloud_opens_setup_for_preview_selection() {
+        click_preview_action("Read aloud", "Phonon 31M English");
+    }
+
+    /// Drag across a Markdown heading, click a selection action and check its result.
+    fn click_preview_action(action: &str, expected: &str) {
         use eframe::egui::{self, PointerButton, Rect, pos2, vec2};
         use eframe::{App, Frame};
 
@@ -3715,14 +3736,14 @@ mod tests {
         draw(vec![Event::PointerMoved(end)]).drop_without_applying_deltas();
         draw(vec![pointer_button(end, false)]).drop_without_applying_deltas();
         let output = draw(vec![]);
-        let button = text_bounds(&output, "Ask").center();
+        let button = text_bounds(&output, action).center();
         output.drop_without_applying_deltas();
         draw(vec![Event::PointerMoved(button)]).drop_without_applying_deltas();
         for pressed in [true, false] {
             draw(vec![pointer_button(button, pressed)]).drop_without_applying_deltas();
         }
         let output = draw(vec![]);
-        text_bounds(&output, "1 line selected");
+        text_bounds(&output, expected);
         output.drop_without_applying_deltas();
     }
 

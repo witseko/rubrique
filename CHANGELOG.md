@@ -8,6 +8,11 @@ Until 1.0, a minor version (0.x.0) may change behavior or settings.
 
 ## [Unreleased]
 
+### Added
+
+- **Read aloud.** Download the English Phonon model once in Settings, then
+  select text and click Read aloud to hear it offline.
+
 ## [1.16.0] - 2026-12-09
 
 ### Added

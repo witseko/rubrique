@@ -7,11 +7,11 @@ name: Security
 on:
   push:
     branches: [main]
-    paths: [Cargo.toml, Cargo.lock, deny.toml, .github/workflows/security.yml]
+    paths: [Cargo.toml, Cargo.lock, "phonon/**", "vendor/phonon/**", deny.toml, .github/workflows/security.yml]
   pull_request:
     # Any workflow file, because the dependency review below also covers
     # the GitHub Actions a pull request adds or updates.
-    paths: [Cargo.toml, Cargo.lock, deny.toml, ".github/workflows/**"]
+    paths: [Cargo.toml, Cargo.lock, "phonon/**", "vendor/phonon/**", deny.toml, ".github/workflows/**"]
   schedule:
     - cron: "17 6 * * 1"
   workflow_dispatch:
@@ -46,7 +46,29 @@ jobs:
       - uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2.91.11
         with:
           tool: cargo-deny
-      - run: cargo deny --locked check ${{ matrix.checks }}
+      - run: cargo deny --locked --all-features check ${{ matrix.checks }}
+      - name: Audit the offline speech helper
+        working-directory: phonon
+        run: cargo deny --locked --all-features check ${{ matrix.checks }}
+      - name: Check Phonon patches against upstream advisories
+        if: matrix.checks == 'advisories'
+        shell: bash
+        working-directory: phonon
+        run: |
+          metadata="$RUNNER_TEMP/phonon-advisory-metadata.json"
+          # Cargo Deny skips registry advisories for paths. Match the same
+          # resolved versions to their upstream registry for this check.
+          cargo metadata --locked --all-features --format-version 1 |
+            jq '
+              ((.workspace_root | rtrimstr("/phonon")) + "/vendor/phonon/") as $prefix |
+              .packages |= map(
+                if .source == null and (.manifest_path | startswith($prefix))
+                then .source = "registry+https://github.com/rust-lang/crates.io-index"
+                else .
+                end
+              )
+            ' > "$metadata"
+          cargo deny --locked --all-features --metadata-path "$metadata" check advisories
 
   # Looks only at what a pull request changes: fails when it adds or updates
   # a crate or a GitHub Action to a version with a known vulnerability in the

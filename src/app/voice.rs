@@ -61,6 +61,11 @@ pub(super) struct VoiceState {
 }
 
 impl VoiceState {
+    /// Whether the microphone is recording a memo.
+    pub(super) fn is_recording(&self) -> bool {
+        self.recording.is_some()
+    }
+
     /// Stop playback (when another file opens).
     pub(super) fn stop_playback(&mut self) {
         self.player = None;
@@ -215,6 +220,7 @@ impl RubriqueApp {
         let now = crate::date::now_local();
         let path = free_path(&folder, &memo_file_name(&now), Path::exists);
         self.voice.player = None;
+        self.read_aloud.stop();
         let recorder = Recorder::start(&path)?;
         self.voice.recording = Some(Recording { recorder, note, anchor, label: memo_label(&now), level: 0.0 });
         Ok(())
@@ -468,6 +474,7 @@ impl RubriqueApp {
         let folder = self.open_file.path().and_then(Path::parent).map(Path::to_path_buf).unwrap_or_default();
         match action {
             MemoAction::Play(url) => {
+                self.read_aloud.stop();
                 if let Some(path) = resolve_url(&folder, &url)
                     && let Some(player) = self.player_for(&path)
                 {
